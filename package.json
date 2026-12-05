@@ -2,7 +2,8 @@
   "name": "dsh-workbuddy-pro",
   "displayName": "DSH WorkBuddy Pro",
   "description": "Smart multi-account WorkBuddy / CodeBuddy provider for DeepSeek Harness & DSH-Go — credit & expiry-aware routing, scoped cooldowns, live telemetry, and native mobile console.",
-  "version": "0.2.0",
+  "version": "0.2.1",
+  "icon": "./icon.png",
   "private": false,
   "type": "module",
   "repository": {
@@ -41,11 +42,14 @@
       "default": "./lib/index.js"
     },
     "./client": "./lib/client.js",
+    "./icon": "./icon.png",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "icon.png",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

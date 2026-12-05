@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="wbp-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="52%" stop-color="#0F3559"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <radialGradient id="wbp-glow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#14B8A6" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0B132B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wbp-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="50%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="wbp-bolt" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#5EEAD4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed rich gradient background (DSH-Go clips with squircle automatically) -->
+  <rect width="256" height="256" fill="url(#wbp-bg)"/>
+  <rect width="256" height="256" fill="url(#wbp-glow)"/>
+
+  <!-- Subtle outer orbital pool ring -->
+  <circle cx="128" cy="128" r="82" fill="none" stroke="url(#wbp-ring)" stroke-width="7" stroke-opacity="0.35"/>
+  <circle cx="128" cy="128" r="82" fill="none" stroke="url(#wbp-ring)" stroke-width="7" stroke-linecap="round"
+          stroke-dasharray="108 64" transform="rotate(-35 128 128)"/>
+
+  <!-- Three glowing multi-account pool nodes on the ring -->
+  <circle cx="128" cy="46" r="11" fill="#67E8F9"/>
+  <circle cx="128" cy="46" r="5" fill="#0B132B"/>
+  <circle cx="199" cy="169" r="11" fill="#2DD4BF"/>
+  <circle cx="199" cy="169" r="5" fill="#0B132B"/>
+  <circle cx="57" cy="169" r="11" fill="#38BDF8"/>
+  <circle cx="57" cy="169" r="5" fill="#0B132B"/>
+
+  <!-- Central high-contrast Pro lightning bolt -->
+  <path d="M141 64 L87 136 H125 L113 192 L171 118 H132 Z"
+        fill="url(#wbp-bolt)" stroke="#0B132B" stroke-width="3" stroke-linejoin="round"/>
+</svg>

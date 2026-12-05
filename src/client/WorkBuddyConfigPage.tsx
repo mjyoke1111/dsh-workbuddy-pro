@@ -49,8 +49,69 @@ export type WorkBuddyConfigPageProps =
 
 /** Button classes; interaction states come from the stylesheet. */
 const BTN = 'wb-btn'
+const BTN_SM = 'wb-btn wb-btn-sm'
 const BTN_PRIMARY = 'wb-btn wb-btn-primary'
 const BTN_DANGER = 'wb-btn wb-btn-danger'
+
+/** Inline vector WorkBuddy Pro emblem matching `icon.png` for the settings card header. */
+function WorkBuddyProIcon(): ReactNode {
+  return (
+    <svg className="wb-brand-icon" viewBox="0 0 256 256" aria-hidden="true">
+      <defs>
+        <linearGradient id="wbp-card-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#0B132B" />
+          <stop offset="52%" stopColor="#0F3559" />
+          <stop offset="100%" stopColor="#0D9488" />
+        </linearGradient>
+        <linearGradient id="wbp-card-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#67E8F9" />
+          <stop offset="50%" stopColor="#2DD4BF" />
+          <stop offset="100%" stopColor="#38BDF8" />
+        </linearGradient>
+        <linearGradient id="wbp-card-bolt" x1="25%" y1="0%" x2="75%" y2="100%">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="55%" stopColor="#E0F2FE" />
+          <stop offset="100%" stopColor="#5EEAD4" />
+        </linearGradient>
+      </defs>
+      <rect width="256" height="256" fill="url(#wbp-card-bg)" />
+      <circle cx="128" cy="128" r="82" fill="none" stroke="url(#wbp-card-ring)" strokeWidth="9" strokeOpacity="0.35" />
+      <circle cx="128" cy="46" r="12" fill="#67E8F9" />
+      <circle cx="199" cy="169" r="12" fill="#2DD4BF" />
+      <circle cx="57" cy="169" r="12" fill="#38BDF8" />
+      <path d="M141 64 L87 136 H125 L113 192 L171 118 H132 Z" fill="url(#wbp-card-bolt)" />
+    </svg>
+  )
+}
+
+/** Accessible pill switch immune to host mobile `<input type="checkbox">` overrides. */
+function SettingSwitchRow({ label, hint, checked, disabled, onToggle }: {
+  label: string
+  hint: string
+  checked: boolean
+  disabled?: boolean
+  onToggle: () => void
+}): ReactNode {
+  return (
+    <div className="wb-setting-row">
+      <div className="wb-setting-copy">
+        <span className="wb-label">{label}</span>
+        <span className="wb-hint">{hint}</span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        className="wb-switch"
+        disabled={disabled}
+        onClick={onToggle}
+      >
+        <span className="wb-switch-thumb" />
+      </button>
+    </div>
+  )
+}
 
 /** One region's slice of the status document. */
 type RegionView = WorkBuddyWebStatus['regions'][number]
@@ -448,22 +509,20 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
 
   return (
     <section className="wb-card">
-      {/*
-        The signed-in count rides on the title row, right of the name and smaller
-        than it: it qualifies the title rather than competing with it. It lives
-        here because it describes the plugin as a whole, not the accounts tab —
-        the row that used to repeat it inside that tab was titled "sign-in state",
-        which read as a second heading.
-      */}
-      <div className="wb-titlerow">
-        <span className="wb-title">{t('title')}</span>
-        {status === undefined || status.accounts.length === 0
-          ? null
-          : <span className="wb-count">{t('accountCount', { count: status.accounts.length })}</span>}
+      <div className="wb-header">
+        <WorkBuddyProIcon />
+        <div className="wb-header-copy">
+          <div className="wb-titlerow">
+            <span className="wb-title">{t('title')}</span>
+            {status === undefined || status.accounts.length === 0
+              ? null
+              : <span className="wb-count">{t('accountCount', { count: status.accounts.length })}</span>}
+          </div>
+          <span className="wb-intro">{t('intro')}</span>
+        </div>
       </div>
-      <span className="wb-intro">{t('intro')}</span>
 
-      <div className="wb-row">
+      <div className="wb-toolbar">
         {/*
           Both sign-in buttons use the same outline style. They are peers — two
           ways to reach the same account list, differing only in region — so
@@ -496,26 +555,17 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
         >
           {t('refresh')}
         </button>
-        {/*
-          The collapse control lives on the toolbar row, after the actions, so
-          both card tabs place it identically. It belongs to the card grids only:
-          the model roster is the content that tab exists for, so collapsing it
-          would leave nothing to do, and it is not offered there.
-        */}
         {status === undefined || status.accounts.length === 0 || (tab !== 'accounts' && tab !== 'credits')
           ? null
           : (
-            <>
-              <span className="wb-spacer" />
-              <button
-                type="button"
-                className={BTN}
-                aria-pressed={collapsed}
-                onClick={() => { setCollapsed(!collapsed) }}
-              >
-                {collapsed ? t('expand') : t('collapse')}
-              </button>
-            </>
+            <button
+              type="button"
+              className={`${BTN} wb-toolbar-end`}
+              aria-pressed={collapsed}
+              onClick={() => { setCollapsed(!collapsed) }}
+            >
+              {collapsed ? t('expand') : t('collapse')}
+            </button>
           )}
       </div>
 
@@ -655,7 +705,7 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
                 {status.pool.summary.soonestRecoveryMs === undefined ? null : (
                   <button
                     type="button"
-                    className={BTN}
+                    className={`${BTN_SM} wb-pool-unpark`}
                     disabled={busyKey === 'unpark-all'}
                     onClick={() => { void clearCooldowns() }}
                   >
@@ -666,19 +716,13 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
             </div>
           )}
 
-          <label className="wb-maxrow">
-            <input
-              type="checkbox"
-              checked={showComposerButton}
-              disabled={busyKey === 'composer-button'}
-              onChange={() => { void toggleComposerButton(!showComposerButton) }}
-            />
-            <span className="wb-label">{t('showComposerButton')}</span>
-            <span className="wb-spacer" />
-            <span className="wb-hint">
-              {showComposerButton ? t('showComposerButtonHintOn') : t('showComposerButtonHintOff')}
-            </span>
-          </label>
+          <SettingSwitchRow
+            label={t('showComposerButton')}
+            hint={showComposerButton ? t('showComposerButtonHintOn') : t('showComposerButtonHintOff')}
+            checked={showComposerButton}
+            disabled={busyKey === 'composer-button'}
+            onToggle={() => { void toggleComposerButton(!showComposerButton) }}
+          />
 
           <div role="tablist" className="wb-tabbar">
             {tabButton('accounts', t('tabAccounts'))}
@@ -912,7 +956,7 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
                   {activeCd === undefined ? null : (
                     <button
                       type="button"
-                      className={BTN}
+                      className={BTN_SM}
                       disabled={busy || busyKey === `unpark-${account.uid}`}
                       onClick={() => { void onUnpark(account.uid) }}
                     >
@@ -922,7 +966,7 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
                   {!account.enabled ? null : (
                     <button
                       type="button"
-                      className={BTN}
+                      className={BTN_SM}
                       disabled={busy || busyKey === `pin-${account.uid}`}
                       onClick={() => { void onPin(account.uid, account.isPinned !== true) }}
                     >
@@ -931,7 +975,7 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
                   )}
                   <button
                     type="button"
-                    className={BTN}
+                    className={BTN_SM}
                     disabled={busy}
                     data-busy={busyKey === `set-account-enabled-${account.uid}` ? '1' : undefined}
                     onClick={() => { void onToggle(account.uid, !account.enabled) }}
@@ -940,7 +984,7 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
                   </button>
                   <button
                     type="button"
-                    className={BTN}
+                    className={BTN_SM}
                     disabled={busy}
                     onClick={() => { onAskLogout(account.uid) }}
                   >
@@ -1021,21 +1065,15 @@ function RegionBlock({ region, t, busy, busyKey, maxWindow, windowAffected, onTo
         the user was never shown, on a tab whose purpose is the model list.
       */}
       {!region.signedIn || affects === 0 ? null : (
-        <label className="wb-maxrow">
-          <input
-            type="checkbox"
-            checked={maxWindow}
-            disabled={busyKey === 'maxwindow'}
-            onChange={() => { void onToggleMaxWindow(!maxWindow) }}
-          />
-          <span className="wb-label">{t('useMaximumContextWindow')}</span>
-          <span className="wb-spacer" />
-          <span className="wb-hint">
-            {maxWindow
-              ? t('maxWindowHintOn', { count: windowAffected })
-              : t('maxWindowHintOff', { count: windowAffected })}
-          </span>
-        </label>
+        <SettingSwitchRow
+          label={t('useMaximumContextWindow')}
+          hint={maxWindow
+            ? t('maxWindowHintOn', { count: windowAffected })
+            : t('maxWindowHintOff', { count: windowAffected })}
+          checked={maxWindow}
+          disabled={busyKey === 'maxwindow'}
+          onToggle={() => { void onToggleMaxWindow(!maxWindow) }}
+        />
       )}
 
       {region.signedIn && region.models.length > 0 ? (
