@@ -28,25 +28,31 @@ import { WorkBuddyConfigPage } from './WorkBuddyConfigPage.tsx'
 import { WorkBuddyProbeControl } from './WorkBuddyProbeControl.tsx'
 import { installStyles } from './styles.ts'
 import { en, zh, type WorkBuddyLocaleKey } from './locales.ts'
+import {
+  CLIENT_PLUGIN_NAME,
+  LOCALE_NAMESPACE,
+  PLUGIN_PACKAGE_NAME,
+  PROBE_SLOT_ID,
+} from '../brand.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** WorkBuddy card and control copy. */
-    'workbuddy': WorkBuddyLocaleKey
+    /** WorkBuddy Pro card and control copy. */
+    'workbuddyPro': WorkBuddyLocaleKey
   }
 }
 
 /** Stable browser-plugin name. */
-export const name = 'dsh-workbuddy-oauth-client'
+export const name = CLIENT_PLUGIN_NAME
 
 /** The bundle's package name, which is also this half's configuration key. */
-export const BUNDLE_NAME = 'dsh-workbuddy-oauth'
+export const BUNDLE_NAME = PLUGIN_PACKAGE_NAME
 
 /** Required client services. */
 export const inject = ['slots', 'locale', 'remote', 'remote.session']
 
 /** Prefix every guarded client contribution's degradation logs with this. */
-const CLIENT_CONTRIBUTION_FAILED = '[dsh-workbuddy-oauth] client contribution failed to load (host provider unaffected):'
+const CLIENT_CONTRIBUTION_FAILED = `[${PLUGIN_PACKAGE_NAME}] client contribution failed to load (host provider unaffected):`
 
 /** Disposer handed back when a deferred registration degraded: nothing to undo. */
 const NOOP_DISPOSER = (): void => {}
@@ -71,15 +77,10 @@ function guardClientContribution<T>(label: string, fn: () => T): T | undefined {
 
 /** Register the bundle's browser-side contributions. */
 export function apply(ctx: ClientContext): void {
-  const namespace = 'workbuddy'
-  // Install the card's stylesheet once per document, before anything renders:
-  // the interaction states the card depends on (`:hover`, `:active`,
-  // `:focus-visible`, `:disabled`) cannot be expressed by inline styles. Its own
-  // failure is not fatal — an unstyled card still works, so this is guarded like
-  // every other contribution.
+  const namespace = LOCALE_NAMESPACE
   guardClientContribution('stylesheet', () => { installStyles() })
   guardClientContribution('settings copy', () => {
-    ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-workbuddy-oauth: settings copy')
+    ctx.effect(() => ctx.locale.register(namespace, { zh, en }), `${PLUGIN_PACKAGE_NAME}: settings copy`)
   })
   const t = ctx.locale.bind(namespace)
 
@@ -111,7 +112,7 @@ export function apply(ctx: ClientContext): void {
             // (`already has an entry with id`). Reusing its id is exactly the
             // provider-id collision (F2), only on the client slot — and it fails
             // silently here because the guard swallows the throw.
-            id: 'workbuddy-oauth-probe',
+            id: PROBE_SLOT_ID,
             order: 10,
             inject: sessionId => ({
               directory: scope.modelDirectories.directoryFor(

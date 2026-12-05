@@ -13,6 +13,8 @@
  * @module dsh-workbuddy-oauth/region
  */
 
+import type { HostLocale } from './i18n.ts'
+
 /** Which WorkBuddy deployment a credential belongs to. */
 export type WorkBuddyRegion = 'cn' | 'global'
 
@@ -47,19 +49,19 @@ export interface RegionEndpoints {
  * copilot host. Do not "tidy" these into one value. `loginBase` is a third host
  * for the same reason; see {@link RegionEndpoints.loginBase}.
  */
-export function regionEndpoints(region: WorkBuddyRegion): RegionEndpoints {
+export function regionEndpoints(region: WorkBuddyRegion, locale: HostLocale = 'en'): RegionEndpoints {
   return region === 'global'
     ? {
         base: 'https://www.workbuddy.ai',
         origin: 'https://www.workbuddy.ai',
         loginBase: 'https://www.workbuddy.ai',
-        label: 'WorkBuddy AI (国际版)',
+        label: locale === 'zh' ? 'WorkBuddy Pro AI (国际版)' : 'WorkBuddy Pro (Global)',
       }
     : {
         base: 'https://copilot.tencent.com',
         origin: 'https://www.codebuddy.cn',
         loginBase: 'https://www.workbuddy.cn',
-        label: 'WorkBuddy (国内版)',
+        label: locale === 'zh' ? 'WorkBuddy Pro (国内版)' : 'WorkBuddy Pro (China)',
       }
 }
 

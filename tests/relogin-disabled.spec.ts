@@ -18,19 +18,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { apply } from '../src/index.ts'
+import { apply, awaitPoolStateWrites, awaitScopedCooldownWrites } from '../src/index.ts'
 import { disabledUids, setAccountDisabled } from '../src/account-state.ts'
+import { awaitCooldownWrites } from '../src/cooldown-state.ts'
 import { listCredentials } from '../src/credentials.ts'
 
 let home: string
 const savedHome = process.env['DSH_HOME']
+const cleanups: Array<() => void> = []
 
 beforeEach(async () => {
+  cleanups.length = 0
   home = await mkdtemp(join(tmpdir(), 'wb-relogin-'))
   process.env['DSH_HOME'] = home
 })
 
 afterEach(async () => {
+  while (cleanups.length > 0) cleanups.pop()?.()
+  await Promise.all([awaitPoolStateWrites(), awaitCooldownWrites(), awaitScopedCooldownWrites()])
   vi.unstubAllGlobals()
   if (savedHome === undefined) delete process.env['DSH_HOME']
   else process.env['DSH_HOME'] = savedHome
@@ -74,7 +79,8 @@ function commandContext(): Context {
         : undefined,
     inject: (_names: readonly string[], _cb: (scoped: Context) => void) => () => {},
     effect: (fn: () => () => void) => {
-      fn()
+      const dispose = fn()
+      if (typeof dispose === 'function') cleanups.push(dispose)
       return () => {}
     },
     emit: vi.fn(),
@@ -122,7 +128,7 @@ async function signIn(): Promise<void> {
   // The command reports its own failures as text; surface them, because a
   // silently-failed sign-in would make the assertions below meaningless.
   const text = (result as { text?: string }).text ?? ''
-  if (!text.includes('登录成功')) throw new Error(`sign-in did not succeed: ${text}`)
+  if (!text.includes('Signed in') && !text.includes('登录成功')) throw new Error(`sign-in did not succeed: ${text}`)
 }
 
 describe('signing back into a previously disabled account', () => {

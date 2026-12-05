@@ -1,12 +1,16 @@
 MIT License
 
-Copyright (c) 2026 molly-ovo
+Copyright (c) 2026 mjyoke1111 (DSH WorkBuddy Pro)
+Copyright (c) 2026 molly-ovo (dsh-workbuddy-oauth)
 
-This software contains code derived from the MIT-licensed projects listed with
-their copyright holders below. Their permission notices are the MIT License
-reproduced in this file, which accompanies every copy of this software.
+This software is derived from and continuously tracks the MIT-licensed
+projects listed with their copyright holders below. Their permission notices
+are the MIT License reproduced in this file, which accompanies every copy of
+this software.
 
+  dsh-workbuddy-oauth     Copyright (c) 2026 molly-ovo
   dsh-workbuddy-connect   Copyright (c) 2026 Corrine Hu
+  dsh-router-codebuddy    Copyright (c) 2026 CARVIN
   workbuddy2api           Copyright (c) 2026 Sliverkiss
   workbuddy2api-hub       Copyright (c) 2026 ardeyouxipianyi
   workbuddy2api-panel     Copyright (c) 2026 Sliverkiss, linguo2625469

@@ -40,11 +40,11 @@ import { createWorkBuddyShim } from './shim.ts'
 import { createCredentialStore } from './store.ts'
 import { WorkBuddyUpstreamClient } from './upstream.ts'
 import { credentialFromLogin, displayNameOf, listCredentials, probePathFor, type WorkBuddyCredential } from './credentials.ts'
-import { setAccountDisabled, forgetAccount } from './account-state.ts'
+import { disabledUids, setAccountDisabled, forgetAccount } from './account-state.ts'
 import { purgeAccount } from './account-purge.ts'
 import { readHiddenModels, setRegionHiddenModels } from './hidden-models.ts'
 import { readUseMaximumContextWindow, writeUseMaximumContextWindow } from './preferences.ts'
-import { LoginClient, LoginPendingError } from './oauth.ts'
+import { LoginClient, LoginExpiredError, LoginPendingError, LOGIN_TTL_MS, parseRegionInput } from './oauth.ts'
 import { regionEndpoints, type WorkBuddyRegion } from './region.ts'
 import { saveAccount } from './store.ts'
 import { registerCommands, type UserQuestionsService } from './commands.ts'
@@ -56,6 +56,27 @@ import { createControlKey, registerWorkBuddyControlRoute } from './control-route
 import { registerWorkBuddyStatusRoute } from './web-status.ts'
 import { controlPathFor } from './status-paths.ts'
 import { piAiVersionWarning } from './pi-ai-guard.ts'
+import {
+  CORDIS_PLUGIN_NAME,
+  LOG_PREFIX,
+  PROVIDER_CN,
+  PROVIDER_GLOBAL,
+} from './brand.ts'
+import { buildCreditSnapshot, type RoutingStrategy } from './pool-scheduler.ts'
+import {
+  computeAccountHealth,
+  DEFAULT_POOL_CONFIG,
+  readPoolConfig,
+  summarizePool,
+  updatePoolConfig,
+  writePoolState,
+  type LastServedInfo,
+  type PoolAccountSnapshot,
+  type PoolConfig,
+  type PoolStateDocument,
+} from './pool-state.ts'
+import { registerDshGoPanel } from './dshgo-panel.ts'
+import { resolveHostLocale, type HostLocale } from './i18n.ts'
 
 export { PLUGIN_VERSION } from './version.ts'
 export { deriveId, deviceHeaders, requestId } from './fingerprint.ts'
@@ -80,6 +101,42 @@ export { probeModel, PROBE_EFFORT_CANDIDATES } from './probe.ts'
 export { createControlKey, workBuddyControlHandler } from './control-route.ts'
 export { workBuddyWebStatus, workBuddyStatusHandler } from './web-status.ts'
 export {
+  selectFromPool,
+  buildCreditSnapshot,
+  effectiveCreditValue,
+  isRoutingStrategy,
+  ALL_ROUTING_STRATEGIES,
+  type RoutingStrategy,
+  type AccountCreditSnapshot,
+  type CreditPackInfo,
+} from './pool-scheduler.ts'
+export {
+  scopeForKind,
+  isBlockedForRequest,
+  earliestReadyAtForRequest,
+  readScopedCooldowns,
+  writeScopedCooldown,
+  clearScopedCooldowns,
+  awaitScopedCooldownWrites,
+  type ScopedCooldownEntry,
+  type CooldownScope,
+} from './scoped-cooldown.ts'
+export {
+  computeAccountHealth,
+  summarizePool,
+  readPoolConfig,
+  updatePoolConfig,
+  readPoolState,
+  writePoolState,
+  awaitPoolStateWrites,
+  type PoolConfig,
+  type PoolStateDocument,
+  type PoolAccountSnapshot,
+  type AccountHealth,
+} from './pool-state.ts'
+export { buildDshGoSnapshot, buildDshGoView, registerDshGoPanel } from './dshgo-panel.ts'
+export { resolveHostLocale, msg, type HostLocale } from './i18n.ts'
+export {
   WORKBUDDY_STATUS_PATH,
   WORKBUDDY_CONTROL_PATH,
   WORKBUDDY_AI_CONTROL_PATH,
@@ -94,29 +151,16 @@ export {
 } from './status-paths.ts'
 
 /** Stable Cordis plugin name. */
-export const name = 'llm-workbuddy-oauth'
+export const name = CORDIS_PLUGIN_NAME
 
 /** The model registry required before the provider can register. */
 export const inject = ['llm', 'commands']
 
-/**
- * Provider ids.
- *
- * **Namespaced deliberately, and not `workbuddy` / `workbuddy-ai`.** An adapter
- * is registered per provider id and a duplicate is a hard error
- * (`an adapter for provider "workbuddy" is already registered`), so a plain
- * `workbuddy` collides with `dsh-workbuddy-connect` — which claims exactly those
- * two ids — and makes this plugin's models silently unavailable whenever both
- * are installed. That is the expected setup for migration, so the collision is
- * not hypothetical: it happened on the first install.
- *
- * The prefix also keeps the two plugins' model groups distinguishable in the
- * picker, which is what a user comparing them needs.
- */
-export const WORKBUDDY_PROVIDER = 'workbuddy-oauth'
+/** Provider id for the China (domestic) region. */
+export const WORKBUDDY_PROVIDER = PROVIDER_CN
 
 /** Provider id for the international region. */
-export const WORKBUDDY_AI_PROVIDER = 'workbuddy-oauth-ai'
+export const WORKBUDDY_AI_PROVIDER = PROVIDER_GLOBAL
 
 /**
  * Provider id for one region.
@@ -150,20 +194,38 @@ export const AUTOMATIC_PROBING_AUTHORIZED = false
 /** How often to re-read credentials to notice a sign-in that happened while running, in ms. */
 const CREDENTIAL_POLL_MS = 15_000
 
+/** How often each account's credit balance is refreshed in the background. */
+const CREDIT_POLL_MS = 10 * 60_000
+
+/** Minimum interval between debounced post-turn credit refreshes for one uid. */
+const POST_TURN_CREDIT_MIN_GAP_MS = 60_000
+
+/** Refresh one account's credits after this many successful paid turns. */
+const POST_TURN_CREDIT_EVERY_N = 5
+
+/** Background auto-poll cadence for pending OAuth logins (above 3s upstream floor). */
+const BG_LOGIN_POLL_MS = 3_500
+
 /** Configuration schema. */
 export interface Config {
   /** Desktop-app version to claim in the User-Agent; empty uses the built-in default. */
   appVersion?: string
   /** CLI version to claim; empty omits the `CLI/…` User-Agent token. */
   cliVersion?: string
-  /** Region to sign in to when no argument is given. */
+  /** Default region when `/wb-login` is invoked without arguments (`global` or `cn`). */
   region?: string
+  /** Host CLI & DSH-Go console language (`auto`, `en`, or `zh`). */
+  locale?: string
+  /** Show the `WB Pro` quick-launch button above the chat composer in DSH-Go. */
+  showComposerButton?: boolean
 }
 
 export const Config: z<Config> = z.object({
-  appVersion: z.string().default(''),
-  cliVersion: z.string().default(''),
-  region: z.string().default('cn'),
+  appVersion: z.string().default('').description('Optional desktop app version for outbound User-Agent (leave empty for built-in default).'),
+  cliVersion: z.string().default('').description('Optional CLI version token for outbound User-Agent (leave empty to omit).'),
+  region: z.string().default('global').description('Default region for /wb-login when omitted: global or cn.'),
+  locale: z.string().default('auto').description('Host CLI & DSH-Go console language: auto, en, or zh.'),
+  showComposerButton: z.boolean().default(true).description('Show the "WB Pro" quick-launch button above the chat composer in DSH-Go.'),
 })
 
 /** One region's live runtime. */
@@ -305,10 +367,8 @@ async function refreshCatalog(
   // `account()` truthful.
   runtime.setAccount(credential)
   if (credential === undefined) {
-    // No account for this region: hide the group rather than offering models
-    // that can only fail on the first message.
     const changed = runtime.catalog.setVisible(false)
-    if (changed && reason !== 'poll') log(`${label}：无可用账号，模型分组已隐藏。`)
+    if (changed && reason !== 'poll') log(`${label}: no signed-in account; model group hidden.`)
     return changed
   }
   const becameVisible = runtime.catalog.setVisible(true)
@@ -316,27 +376,18 @@ async function refreshCatalog(
   try {
     const models = await runtime.client.fetchModels(credential)
     if (models.length === 0) {
-      if (reason !== 'poll') log(`${label}：上游返回空模型列表，保留内置回落表。`)
+      if (reason !== 'poll') log(`${label}: upstream returned empty model list; keeping fallback catalog.`)
       return becameVisible
     }
-    // `catalog.set` returns void, so the change check happens here rather than
-    // by modifying the ported catalog. Comparing the ids is enough: the poll
-    // exists to notice models appearing or disappearing, not to notice
-    // reordered metadata.
     const before = runtime.catalog.current().map((model) => model.id).join(',')
     runtime.catalog.set(models)
     const after = runtime.catalog.current().map((model) => model.id).join(',')
     const changed = before !== after
-    // A poll that changed nothing is not worth a line, but a startup or a
-    // sign-in always is: those are the moments a user checks the log to see
-    // whether the plugin worked.
-    if (changed || reason !== 'poll') log(`${label}：已同步 ${models.length} 个模型。`)
+    if (changed || reason !== 'poll') log(`${label}: synced ${models.length} models.`)
     return changed || becameVisible
   } catch (error: unknown) {
-    // Failures are logged at every reason: a repeated failure is the signal
-    // that something is actually broken, unlike a repeated success.
     log(
-      `${label}：模型列表拉取失败，保留内置回落表（${error instanceof Error ? error.message : String(error)}）。`,
+      `${label}: model catalog fetch failed; keeping fallback catalog (${error instanceof Error ? error.message : String(error)}).`,
     )
     return becameVisible
   }
@@ -350,14 +401,11 @@ async function refreshCatalog(
  */
 export function apply(ctx: Context, config: Config): void {
   const log = (message: string): void => {
-    ctx.logger.info(`dsh-workbuddy-oauth: ${message}`)
+    ctx.logger.info(`${LOG_PREFIX}: ${message}`)
   }
 
-  // Report a shadowed pi-ai copy once, at load. See pi-ai-guard.ts: the plugin
-  // still runs, but a mismatched generation otherwise surfaces only as an
-  // opaque PI_AI_ERROR on the first request (issue #92).
   const piAiWarning = piAiVersionWarning()
-  if (piAiWarning !== undefined) ctx.logger.warn(`dsh-workbuddy-oauth: ${piAiWarning}`)
+  if (piAiWarning !== undefined) ctx.logger.warn(`${LOG_PREFIX}: ${piAiWarning}`)
 
   const identity = {
     ...(config.appVersion !== undefined && config.appVersion !== '' ? { appVersion: config.appVersion } : {}),
@@ -368,6 +416,163 @@ export function apply(ctx: Context, config: Config): void {
     createRegionRuntime('cn', identity, () => AUTOMATIC_PROBING_AUTHORIZED),
     createRegionRuntime('global', identity, () => AUTOMATIC_PROBING_AUTHORIZED),
   ]
+
+  const runtimeForRegion = (region: WorkBuddyRegion): RegionRuntime =>
+    runtimes.find((r) => r.region === region) ?? (runtimes[0] as RegionRuntime)
+
+  // Live pool config, telemetry, and subscriber bus shared by web UI, CLI, and DSH-Go.
+  const configuredShowComposerButton = config.showComposerButton ?? true
+  let poolConfig: PoolConfig = {
+    ...DEFAULT_POOL_CONFIG,
+    showComposerButton: configuredShowComposerButton,
+  }
+  const configuredRegion = parseRegionInput(config.region ?? '')
+  const resolvedLocale = (): HostLocale => resolveHostLocale(config.locale)
+  const resolvedDefaultRegion = (): WorkBuddyRegion =>
+    poolConfig.defaultRegion ?? configuredRegion ?? 'global'
+
+  interface AccountStats {
+    requestsOk: number
+    requestsFailed: number
+    paidSinceCreditSync: number
+    lastCreditSyncAtMs: number
+    lastUsedAtMs?: number
+    lastModelId?: string
+  }
+  const accountStats = new Map<string, AccountStats>()
+  let lastServed: LastServedInfo | undefined
+  let cachedPoolState: PoolStateDocument | undefined
+  const poolListeners = new Set<() => void>()
+  const activeBgPolls = new Set<string>()
+
+  const notifyPoolListeners = (): void => {
+    for (const listener of poolListeners) {
+      try {
+        listener()
+      } catch {
+        // One misbehaving listener must not block others.
+      }
+    }
+  }
+
+  const rebuildPoolState = async (persist = true): Promise<PoolStateDocument> => {
+    const nowMs = Date.now()
+    const [credentials, disabled] = await Promise.all([
+      listCredentials().catch(() => [] as readonly WorkBuddyCredential[]),
+      disabledUids().catch(() => new Set<string>()),
+    ])
+    const accounts: PoolAccountSnapshot[] = credentials.map((cred) => {
+      const rt = runtimeForRegion(cred.region)
+      const credits = rt.store.getCreditSnapshot?.(cred.uid)
+      const cooldowns = rt.store.getActiveCooldowns?.(cred.uid, nowMs) ?? []
+      const enabled = !disabled.has(cred.uid)
+      const stats = accountStats.get(cred.uid)
+      return {
+        uid: cred.uid,
+        label: displayNameOf(cred),
+        region: cred.region,
+        enabled,
+        expiresAtMs: cred.expiresAtMs,
+        health: computeAccountHealth({ enabled, cooldowns, ...(credits === undefined ? {} : { credits }), now: nowMs }),
+        ...(credits === undefined ? {} : { credits }),
+        cooldowns,
+        ...(stats?.lastUsedAtMs === undefined ? {} : { lastUsedAtMs: stats.lastUsedAtMs }),
+        ...(stats?.lastModelId === undefined ? {} : { lastModelId: stats.lastModelId }),
+        requestsOk: stats?.requestsOk ?? 0,
+        requestsFailed: stats?.requestsFailed ?? 0,
+        isPinned: poolConfig.pinnedUid === cred.uid,
+        isLastServed: lastServed?.uid === cred.uid,
+      }
+    })
+    const doc: PoolStateDocument = {
+      version: 1,
+      updatedAtMs: nowMs,
+      strategy: poolConfig.strategy,
+      ...(poolConfig.pinnedUid === undefined ? {} : { pinnedUid: poolConfig.pinnedUid }),
+      ...(poolConfig.defaultRegion === undefined ? {} : { defaultRegion: poolConfig.defaultRegion }),
+      stableConversationId: poolConfig.stableConversationId,
+      showComposerButton: poolConfig.showComposerButton,
+      ...(lastServed === undefined ? {} : { lastServed }),
+      summary: summarizePool(accounts, nowMs),
+      accounts,
+    }
+    cachedPoolState = doc
+    if (persist && !stopped && accounts.length > 0) {
+      void writePoolState(doc).catch(() => {})
+    }
+    notifyPoolListeners()
+    return doc
+  }
+
+  const syncAccountCredits = async (credential: WorkBuddyCredential): Promise<void> => {
+    if (stopped) return
+    const rt = runtimeForRegion(credential.region)
+    try {
+      const rawCredits = await rt.client.fetchCredits(credential)
+      const snapshot = buildCreditSnapshot(rawCredits, Date.now())
+      rt.store.noteCredits?.(credential.uid, snapshot)
+      const stats = accountStats.get(credential.uid) ?? {
+        requestsOk: 0,
+        requestsFailed: 0,
+        paidSinceCreditSync: 0,
+        lastCreditSyncAtMs: 0,
+      }
+      stats.paidSinceCreditSync = 0
+      stats.lastCreditSyncAtMs = Date.now()
+      accountStats.set(credential.uid, stats)
+    } catch {
+      // Leave the last known snapshot untouched on transient billing blips.
+    }
+  }
+
+  const syncAllCredits = async (): Promise<PoolStateDocument | undefined> => {
+    if (stopped) return cachedPoolState
+    let credentials: readonly WorkBuddyCredential[]
+    try {
+      credentials = await listCredentials()
+    } catch {
+      return cachedPoolState
+    }
+    if (credentials.length === 0) {
+      return await rebuildPoolState(false)
+    }
+    await Promise.allSettled(credentials.map((cred) => syncAccountCredits(cred)))
+    return await rebuildPoolState(true)
+  }
+
+  // Load persisted pool preferences on startup and apply them to both stores.
+  void readPoolConfig()
+    .then(async (loaded) => {
+      if (stopped) return
+      // Reconcile Cordis `config.showComposerButton` with UI-toggled `pool-config.json`:
+      // if the user changed the Cordis config toggle since our last UI write (or never
+      // wrote a UI override), Cordis config wins; otherwise keep the live UI preference.
+      const effectiveShowButton = loaded.lastConfigShowComposerButton === undefined
+        ? configuredShowComposerButton
+        : configuredShowComposerButton !== loaded.lastConfigShowComposerButton
+          ? configuredShowComposerButton
+          : loaded.showComposerButton
+
+      poolConfig = {
+        ...loaded,
+        showComposerButton: effectiveShowButton,
+      }
+      if (
+        loaded.lastConfigShowComposerButton !== undefined
+        && configuredShowComposerButton !== loaded.lastConfigShowComposerButton
+      ) {
+        poolConfig = await updatePoolConfig({
+          showComposerButton: effectiveShowButton,
+          lastConfigShowComposerButton: configuredShowComposerButton,
+        })
+      }
+      for (const rt of runtimes) {
+        rt.store.setStrategy?.(poolConfig.strategy)
+        rt.store.setPinnedUid?.(poolConfig.pinnedUid)
+      }
+      void rebuildPoolState(false)
+    })
+    .catch(() => {})
 
   /**
    * Apply the persisted hidden-model rule to each catalog.
@@ -430,13 +635,54 @@ export function apply(ctx: Context, config: Config): void {
       client: runtime.client,
       catalog: runtime.catalog,
       logger: ctx.logger,
+      useStableConversationId: () => poolConfig.stableConversationId,
+      onRequestComplete: (event) => {
+        const stats = accountStats.get(event.uid) ?? {
+          requestsOk: 0,
+          requestsFailed: 0,
+          paidSinceCreditSync: 0,
+          lastCreditSyncAtMs: 0,
+        }
+        if (event.ok) {
+          stats.requestsOk += 1
+          if (!event.isFreeModel) stats.paidSinceCreditSync += 1
+        } else {
+          stats.requestsFailed += 1
+        }
+        stats.lastUsedAtMs = event.atMs
+        stats.lastModelId = event.modelId
+        accountStats.set(event.uid, stats)
+        lastServed = {
+          uid: event.uid,
+          label: event.label,
+          region: event.region,
+          modelId: event.modelId,
+          atMs: event.atMs,
+          ok: event.ok,
+          ...(event.kind === undefined ? {} : { kind: event.kind }),
+        }
+        void rebuildPoolState(true).catch(() => {})
+
+        // Debounced post-turn credit refresh so balances stay accurate without
+        // turning the billing API into a per-message heartbeat.
+        const shouldRefreshCredits = !event.isFreeModel
+          && stats.paidSinceCreditSync >= POST_TURN_CREDIT_EVERY_N
+          && event.atMs - stats.lastCreditSyncAtMs >= POST_TURN_CREDIT_MIN_GAP_MS
+        if (shouldRefreshCredits && !stopped) {
+          void listCredentials()
+            .then((all) => all.find((c) => c.uid === event.uid))
+            .then((cred) => (cred === undefined ? undefined : syncAccountCredits(cred)))
+            .then(() => rebuildPoolState(true))
+            .catch(() => {})
+        }
+      },
     })
     shims.push(() => shim.close())
 
     try {
       await shim.ready
     } catch (error: unknown) {
-      ctx.logger.error(`dsh-workbuddy-oauth: ${label} 回环端点启动失败`, error)
+      ctx.logger.error(`${LOG_PREFIX}: ${label} loopback shim failed to start`, error)
       return
     }
 
@@ -495,13 +741,25 @@ export function apply(ctx: Context, config: Config): void {
       if (synced) result.invalidate()
       ctx.emit('llm/adapters-updated')
     } catch (error: unknown) {
-      // Contained per region: one region failing must not take the other down.
-      ctx.logger.error(`dsh-workbuddy-oauth: ${label} provider 注册失败`, error)
+      ctx.logger.error(`${LOG_PREFIX}: ${label} provider registration failed`, error)
       void shim.close()
     }
   }
 
   for (const runtime of runtimes) void startRegion(runtime)
+
+  // Immediate cold-start credit sync (fixes the 10-minute blind window after
+  // startup) followed by a periodic 10-minute refresh timer.
+  const startupCreditTimer = setTimeout(() => {
+    if (!stopped) void syncAllCredits().catch(() => {})
+  }, 400)
+  startupCreditTimer.unref?.()
+
+  const creditPoll = setInterval(() => {
+    if (!stopped) void syncAllCredits().catch(() => {})
+  }, CREDIT_POLL_MS)
+  creditPoll.unref?.()
+  timers.push(creditPoll)
 
   /**
    * Notice sign-ins that happen while DSH keeps running.
@@ -535,104 +793,154 @@ export function apply(ctx: Context, config: Config): void {
           }
         })
         .catch((error: unknown) => {
-          ctx.logger.warn('dsh-workbuddy-oauth: 账号轮询失败', error)
+          ctx.logger.warn(`${LOG_PREFIX}: account poll failed`, error)
         })
     }
   }, CREDENTIAL_POLL_MS)
+  poll.unref?.()
   timers.push(poll)
 
+  const applyStrategy = async (strategy: RoutingStrategy): Promise<void> => {
+    poolConfig = await updatePoolConfig({ strategy })
+    for (const rt of runtimes) rt.store.setStrategy?.(strategy)
+    await rebuildPoolState(true)
+  }
+
+  const applyPinnedAccount = async (uid: string | null): Promise<void> => {
+    poolConfig = await updatePoolConfig({ pinnedUid: uid })
+    for (const rt of runtimes) rt.store.setPinnedUid?.(poolConfig.pinnedUid)
+    await rebuildPoolState(true)
+  }
+
+  const clearPoolCooldowns = async (uid?: string): Promise<void> => {
+    if (uid === undefined) {
+      await Promise.all(runtimes.map((rt) => rt.store.clearAllFailures?.()))
+    } else {
+      await Promise.all(runtimes.map((rt) => rt.store.clearFailure(uid)))
+    }
+    await rebuildPoolState(true)
+  }
+
+  const applyShowComposerButton = async (enabled: boolean): Promise<void> => {
+    poolConfig = await updatePoolConfig({
+      showComposerButton: enabled,
+      lastConfigShowComposerButton: configuredShowComposerButton,
+    })
+    await rebuildPoolState(true)
+  }
+
   /**
-   * Complete a sign-in: redeem the authorization, persist the credential, and
-   * refresh every region's catalog.
-   *
-   * **One implementation, two surfaces.** Both `/wb-login` and the settings
-   * card's sign-in button reach the upstream through this, so the two entry
-   * points cannot drift into two different login flows — the failure that would
-   * produce is a card that signs in "successfully" while the command path (which
-   * the rest of the plugin trusts) never ran.
+   * Complete a sign-in: redeem the authorization, persist the credential,
+   * refresh catalogs, and immediately sync the new account's credit balance.
    */
   const completeLogin = async (state: string): Promise<{ uid: string; label: string }> => {
     const result = await logins.complete(state)
     const credential = credentialFromLogin(result)
     await saveAccount(credential)
-    // A fresh sign-in is an explicit "I want to use this account", so any
-    // disable flag left over from an earlier session is cleared. Without this,
-    // signing back into an account that was disabled before it was signed out
-    // returns it *still* disabled: the credential is stored, nothing selects it,
-    // and every surface reports it as disabled with no way to tell why.
     await forgetAccount(credential.uid)
-    // A fresh sign-in is also a fresh *session*, so a cooldown parked by the
-    // previous one is stale — including the park the shim applies when the
-    // upstream revokes a session, which is exactly the case a user fixes by
-    // signing in again.
     await Promise.all(runtimes.map((runtime) => runtime.store.clearFailure(credential.uid)))
-    // Refresh immediately so the models are selectable without waiting for the
-    // periodic poll.
     await Promise.all(runtimes.map((runtime) => refreshCatalog(ctx, runtime, log, 'login')))
     ctx.emit('llm/adapters-updated')
+    void syncAccountCredits(credential).then(() => (stopped ? undefined : rebuildPoolState(true))).catch(() => {})
     return { uid: credential.uid, label: displayNameOf(credential) }
   }
 
   /**
-   * Remove an account and every trace of it, then refresh the catalogs.
-   *
-   * **One implementation, two surfaces.** Both `/wb-logout` and the settings
-   * card's sign-out reach this, so neither can leave behind state the other
-   * erases. The credential file is the secret and goes first (see
-   * `account-purge.ts`); the uid-keyed stores follow.
-   *
-   * `enterpriseId` is needed to build the probe key but is not known to the
-   * caller once the credential file is gone, so it is read here first.
+   * Silently auto-poll a pending OAuth state in the background until approved,
+   * expired, or plugin disposal (respecting the 3s upstream floor).
    */
+  const startBackgroundPoll = (state: string): void => {
+    if (stopped || activeBgPolls.has(state)) return
+    activeBgPolls.add(state)
+    const deadline = Date.now() + LOGIN_TTL_MS
+    const handle = setInterval(() => {
+      if (stopped || Date.now() > deadline) {
+        clearInterval(handle)
+        activeBgPolls.delete(state)
+        return
+      }
+      void completeLogin(state)
+        .then((done) => {
+          clearInterval(handle)
+          activeBgPolls.delete(state)
+          log(`Background authorization completed: ${done.label} (${done.uid.slice(0, 8)})`)
+        })
+        .catch((error: unknown) => {
+          if (error instanceof LoginPendingError) return
+          clearInterval(handle)
+          activeBgPolls.delete(state)
+          if (!(error instanceof LoginExpiredError)) {
+            ctx.logger.warn(`${LOG_PREFIX}: background login poll stopped`, error)
+          }
+        })
+    }, BG_LOGIN_POLL_MS)
+    handle.unref?.()
+    timers.push(handle)
+  }
+
   const removeAccountCompletely = async (uid: string): Promise<void> => {
     const target = (await listCredentials()).find(credential => credential.uid === uid)
     const accountKey = accountIdentityOf(target)
     await purgeAccount(uid, {
       ...accountKey === undefined ? {} : { accountKey },
-      // Every region's store is offered the key: the account's own region is not
-      // known here, and a store that held nothing simply reports zero.
       forgetProbeRecords: (key) =>
         runtimes.reduce((count, runtime) => count + (runtime.probeStore.forget(key) ? 1 : 0), 0),
     })
+    for (const rt of runtimes) {
+      rt.store.noteCredits?.(uid, undefined)
+      if (rt.store.getPinnedUid?.() === uid) {
+        await applyPinnedAccount(null)
+      }
+    }
     await Promise.all(runtimes.map((runtime) => refreshCatalog(ctx, runtime, log, 'login')))
     ctx.emit('llm/adapters-updated')
+    await rebuildPoolState(true)
   }
 
-  /**
-   * Register the sign-in commands.
-   *
-   * `userQuestions` is read through `ctx.get` rather than declared as a
-   * dependency: it is absent in headless and ACP profiles, and injecting it
-   * would make the whole plugin refuse to load there. The command layer
-   * degrades to a text prompt when it is missing.
-   */
   const commandDisposers = registerCommands(ctx, logins, {
     complete: completeLogin,
     remove: removeAccountCompletely,
     userQuestions: ctx.get('userQuestions') as UserQuestionsService | undefined,
     warn: (message, error) => {
-      ctx.logger.warn(`dsh-workbuddy-oauth: ${message}`, error)
+      ctx.logger.warn(`${LOG_PREFIX}: ${message}`, error)
+    },
+    locale: resolvedLocale,
+    defaultRegion: resolvedDefaultRegion,
+    startBackgroundPoll,
+    getPoolState: () => cachedPoolState,
+    setStrategy: applyStrategy,
+    setPinnedAccount: applyPinnedAccount,
+    clearCooldown: clearPoolCooldowns,
+    refreshAllCredits: syncAllCredits,
+  })
+
+  // Native DSH-Go mobile console (only mounts when host exposes `dshGo`).
+  registerDshGoPanel(ctx, {
+    getPoolState: () => cachedPoolState,
+    getLocale: resolvedLocale,
+    getShowComposerButton: () => poolConfig.showComposerButton,
+    setShowComposerButton: applyShowComposerButton,
+    subscribe: (listener) => {
+      poolListeners.add(listener)
+      return () => { poolListeners.delete(listener) }
+    },
+    setStrategy: applyStrategy,
+    setPinnedAccount: applyPinnedAccount,
+    clearCooldowns: () => clearPoolCooldowns(undefined),
+    refreshAllCredits: syncAllCredits,
+    beginLoginWithAutoPoll: async (region) => {
+      const req = await logins.begin(region)
+      startBackgroundPoll(req.state)
+      return { url: req.url, state: req.state }
     },
   })
 
-  /**
-   * Same-origin routes backing the settings card and the probe control.
-   *
-   * `webServer` is optional — a headless or ACP profile serves no browser — so
-   * it is reached through `ctx.inject` rather than declared in `inject`. Naming
-   * it as a hard dependency would make the whole plugin refuse to load exactly
-   * where the commands still work.
-   */
   const controlKey = createControlKey()
   ctx.inject(['webServer'], (webCtx) => {
     registerWorkBuddyStatusRoute(webCtx, {
       regions: runtimes.map(runtime => ({
         region: runtime.region,
         providerId: providerIdFor(runtime.region),
-        // The full roster, not `current()`: the card's visibility list must
-        // still show a hidden model so its checkbox can be re-ticked. `current()`
-        // already drops hidden ids, which is exactly what makes hiding
-        // irreversible from the card — the row vanishes the moment it is hidden.
         models: () => runtime.catalog.roster(),
         probeRunning: () => runtime.probeService.isRunning(),
         probeCandidates: () =>
@@ -646,6 +954,7 @@ export function apply(ctx: Context, config: Config): void {
         useMaximumContextWindow: () => runtime.catalog.isUsingMaximumContextWindow(),
       })),
       controlKey,
+      pool: () => cachedPoolState,
     })
 
     for (const runtime of runtimes) {
@@ -734,6 +1043,7 @@ export function apply(ctx: Context, config: Config): void {
           await setAccountDisabled(uid, !enabled)
           await Promise.all(runtimes.map((runtime) => refreshCatalog(ctx, runtime, log, 'login')))
           ctx.emit('llm/adapters-updated')
+          await rebuildPoolState(true)
           return { state: 'ok', reason: enabled ? 'enabled' : 'disabled' }
         },
         /**
@@ -783,11 +1093,40 @@ export function apply(ctx: Context, config: Config): void {
           const credential = (await listCredentials()).find(item => item.uid === uid)
           if (credential === undefined) return { state: 'failed', reason: 'no such account' }
           try {
-            const credits = await runtime.client.fetchCredits(credential)
+            const rt = runtimeForRegion(credential.region)
+            const credits = await rt.client.fetchCredits(credential)
+            rt.store.noteCredits?.(credential.uid, buildCreditSnapshot(credits, Date.now()))
+            await rebuildPoolState(true)
             return { state: 'ok', reason: 'credits', credits }
           } catch (error: unknown) {
             return { state: 'failed', reason: error instanceof Error ? error.message : String(error) }
           }
+        },
+        refreshAllCredits: async () => {
+          await syncAllCredits()
+          return { state: 'ok', reason: 'refreshed' }
+        },
+        setStrategy: async (strategy) => {
+          await applyStrategy(strategy)
+          return { state: 'ok', reason: strategy, strategy }
+        },
+        setPinnedAccount: async (uid) => {
+          if (uid !== null) {
+            const credentials = await listCredentials()
+            if (!credentials.some((c) => c.uid === uid)) {
+              return { state: 'failed', reason: 'no such account' }
+            }
+          }
+          await applyPinnedAccount(uid)
+          return { state: 'ok', reason: uid ?? 'auto', pinnedUid: uid }
+        },
+        clearCooldown: async (uid) => {
+          await clearPoolCooldowns(uid)
+          return { state: 'ok', reason: uid === undefined ? 'cleared-all' : `cleared-${uid.slice(0, 8)}` }
+        },
+        setShowComposerButton: async (enabled) => {
+          await applyShowComposerButton(enabled)
+          return { state: 'ok', reason: enabled ? 'shown' : 'hidden' }
         },
       }, controlKey)
     }
@@ -795,10 +1134,11 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => () => {
     stopped = true
+    clearTimeout(startupCreditTimer)
     for (const timer of timers) clearInterval(timer)
     for (const dispose of commandDisposers) dispose()
     for (const close of shims) void close()
   })
 
-  log(`已加载 v${PLUGIN_VERSION}（自有 OAuth 登录，不读取桌面端）`)
+  log(`loaded v${PLUGIN_VERSION} (DSH WorkBuddy Pro smart multi-account pool)`)
 }

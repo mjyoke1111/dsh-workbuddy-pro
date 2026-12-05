@@ -1,12 +1,32 @@
 {
-  "name": "dsh-workbuddy-oauth",
-  "displayName": "DSH WorkBuddy OAuth",
-  "description": "把 WorkBuddy 模型接入 DeepSeek Harness —— 不依赖桌面 App，走 OAuth 设备码登录。",
-  "version": "0.0.9",
-  "private": true,
+  "name": "dsh-workbuddy-pro",
+  "displayName": "DSH WorkBuddy Pro",
+  "description": "Smart multi-account WorkBuddy / CodeBuddy provider for DeepSeek Harness & DSH-Go — credit & expiry-aware routing, scoped cooldowns, live telemetry, and native mobile console.",
+  "version": "0.2.0",
+  "private": false,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mjyoke1111/dsh-workbuddy-pro.git"
+  },
+  "homepage": "https://github.com/mjyoke1111/dsh-workbuddy-pro#readme",
+  "bugs": {
+    "url": "https://github.com/mjyoke1111/dsh-workbuddy-pro/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "dsh-go",
+    "workbuddy",
+    "codebuddy",
+    "oauth",
+    "multi-account",
+    "llm"
+  ],
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
   },
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -46,6 +66,33 @@
         "@deepseek-ai/dsh-client-locale"
       ],
       "platform": "web"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "minApp": "1.3.0",
+    "title": "WorkBuddy Pro",
+    "icon": "bolt",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "open-wb-pro",
+          "label": "WB Pro",
+          "icon": "bolt"
+        }
+      ],
+      "panels": [
+        {
+          "id": "wb-pro-console",
+          "title": "WorkBuddy Pro",
+          "icon": "bolt",
+          "placement": [
+            "chat.panel",
+            "session.tab",
+            "features"
+          ]
+        }
+      ]
     }
   },
   "peerDependencies": {

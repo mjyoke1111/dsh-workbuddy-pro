@@ -113,7 +113,7 @@ interface Envelope<T> {
 
 /** Authorization has not completed yet — retryable, not a fault. */
 export class LoginPendingError extends Error {
-  constructor(message = '登录尚未完成：请先在浏览器里完成授权，再重试。') {
+  constructor(message = 'Authorization pending: finish signing in via your browser and retry.') {
     super(message)
     this.name = 'LoginPendingError'
   }
@@ -121,7 +121,7 @@ export class LoginPendingError extends Error {
 
 /** Sign-in has not started or the state expired — the caller must restart. */
 export class LoginExpiredError extends Error {
-  constructor(message = '授权状态已失效，请重新发起登录。') {
+  constructor(message = 'Authorization state expired. Please start sign-in again.') {
     super(message)
     this.name = 'LoginExpiredError'
   }
@@ -251,7 +251,7 @@ export class LoginClient {
         signal: AbortSignal.timeout(this.timeoutMs),
       })
     } catch (error) {
-      throw new Error(`请求 ${url} 失败：${error instanceof Error ? error.message : String(error)}`)
+      throw new Error(`Request to ${url} failed: ${error instanceof Error ? error.message : String(error)}`)
     }
 
     const text = await response.text().catch(() => '')
@@ -259,40 +259,32 @@ export class LoginClient {
     try {
       envelope = JSON.parse(text) as Envelope<T>
     } catch {
-      throw new Error(`上游返回的不是 JSON（HTTP ${response.status}）：${text.slice(0, 200)}`)
+      throw new Error(`Upstream returned non-JSON response (HTTP ${response.status}): ${text.slice(0, 200)}`)
     }
 
     if (envelope.code !== undefined && envelope.code !== 0) {
       const detail = `code=${envelope.code} msg=${envelope.msg ?? ''}`
       const msg = envelope.msg ?? ''
-      // "login ing" is a business-level pending state, not a failure: the
-      // upstream reports it as HTTP 200 with `{code:11217, msg:"11217:login
-      // ing..."}` and no `data` (measured live — see tools/login-probe.mjs),
-      // while an older shape surfaced it as a 4xx. Both must map to
-      // `LoginPendingError`, because a user who has simply not finished in the
-      // browser must see "waiting", never "failed".
       if (
         envelope.code === 11217
         || msg.includes('login ing')
         || (response.status >= 400 && response.status < 500)
       ) {
-        throw new LoginPendingError(`登录尚未完成（${detail}）`)
+        throw new LoginPendingError(`Authorization pending (${detail})`)
       }
       throw new Error(detail)
     }
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}：${text.slice(0, 200)}`)
+      throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`)
     }
     if (envelope.data === undefined) {
-      throw new Error(`上游响应缺少 data 字段：${text.slice(0, 200)}`)
+      throw new Error(`Upstream response missing data field: ${text.slice(0, 200)}`)
     }
     return envelope.data
   }
 
   /** Step 1 — ask the upstream for a `state` and the authorization URL. */
   async begin(region: WorkBuddyRegion): Promise<AuthorizationRequest> {
-    // `loginBase`, not `base`: the host a state is issued on is the host the
-    // login page (and every follow-up call for that state) lives on.
     const { loginBase } = regionEndpoints(region)
     const data = await this.call<{ state?: unknown; authUrl?: unknown }>(
       `${loginBase}/v2/plugin/auth/state?platform=${AUTH_PLATFORM}`,
@@ -300,62 +292,40 @@ export class LoginClient {
       { method: 'POST', body: '{}' },
     )
     if (typeof data.state !== 'string' || data.state === '') {
-      throw new Error('上游未返回 state，登录无法继续。')
+      throw new Error('Upstream did not return a login state.')
     }
     if (typeof data.authUrl !== 'string' || data.authUrl === '') {
-      throw new Error('上游未返回 authUrl，登录无法继续。')
+      throw new Error('Upstream did not return an authUrl.')
     }
     this.pending.set(data.state, { region, createdAt: this.now() })
-    // The upstream echoes `platform` and `state`; the app's page also needs a
-    // `loginSessionId`. Deliberately no `version`; see {@link officialAuthUrl}.
     return { region, state: data.state, url: officialAuthUrl(data.authUrl) }
   }
 
-  /**
-   * Resolve a state to its live attempt, enforcing the lifetime.
-   *
-   * @throws LoginExpiredError - unknown state, or past {@link LOGIN_TTL_MS}.
-   */
   private requirePending(state: string): PendingLogin {
     const entry = this.pending.get(state)
     if (entry === undefined) {
-      throw new LoginExpiredError('未知的登录状态：可能已过期，请重新发起登录。')
+      throw new LoginExpiredError('Unknown login state (may have expired). Please start sign-in again.')
     }
     if (this.now() - entry.createdAt > this.loginTtlMs) {
       this.pending.delete(state)
-      throw new LoginExpiredError('登录窗口已超时，请重新发起登录。')
+      throw new LoginExpiredError('Login window timed out. Please start sign-in again.')
     }
     return entry
   }
 
-  /**
-   * Step 2 — poll for the token.
-   *
-   * The region is taken from the recorded attempt rather than a caller
-   * argument, so a state can only ever be redeemed at the host that issued it.
-   * `workbuddy2api` stores the realm alongside the state for exactly this
-   * reason (its `validateRealmMatch`).
-   *
-   * @throws LoginExpiredError - unknown or timed-out state.
-   * @throws LoginPendingError - polled again too soon, or the user has not
-   *   finished authorizing.
-   */
   async poll(state: string): Promise<TokenBundle> {
     const entry = this.requirePending(state)
 
-    // Cadence floor. Enforced before the request so an impatient retry cannot
-    // reach the upstream at all, not merely be logged after the fact.
     const sinceLast = entry.lastPolledAt === undefined ? undefined : this.now() - entry.lastPolledAt
     if (sinceLast !== undefined && sinceLast < this.minPollIntervalMs) {
       const waitMs = this.minPollIntervalMs - sinceLast
       throw new LoginPendingError(
-        `轮询过于频繁，请等待约 ${Math.ceil(waitMs / 1000)} 秒后再试（避免触发上游风控）。`,
+        `Polling too frequently — wait ~${Math.ceil(waitMs / 1000)}s before retrying.`,
       )
     }
     entry.lastPolledAt = this.now()
 
     const region = entry.region
-    // The state was issued by this host, so it must be redeemed here.
     const { loginBase } = regionEndpoints(region)
     const data = await this.call<{
       accessToken?: unknown
@@ -365,7 +335,7 @@ export class LoginClient {
     }>(`${loginBase}/v2/plugin/auth/token?state=${encodeURIComponent(state)}`, region, { method: 'GET' })
 
     if (typeof data.accessToken !== 'string' || data.accessToken === '') {
-      throw new LoginPendingError('登录尚未完成：token 端点还没有返回 accessToken。')
+      throw new LoginPendingError('Authorization pending: token endpoint has not returned an accessToken yet.')
     }
     return {
       accessToken: data.accessToken,
@@ -408,26 +378,27 @@ export class LoginClient {
     const token = await this.poll(state)
     const account = await this.account(state, token.accessToken)
     if (account.uid === '') {
-      throw new Error('上游未返回 uid，无法确定账号身份。')
+      throw new Error('Upstream did not return a uid; cannot identify account.')
     }
-    // Retire the state: the same authorization must not mint a second
-    // credential, and the token has already been read.
     this.pending.delete(state)
     return { region: entry.region, token, account }
   }
 }
 
-/** Normalize a user-supplied region argument, accepting `1`/`cn`/`2`/`global`. */
+/** Normalize a user-supplied region argument (English or Chinese). */
 export function parseRegionInput(input: string): WorkBuddyRegion | undefined {
   switch (input.trim().toLowerCase()) {
     case '':
     case '1':
     case 'cn':
+    case 'china':
+    case 'domestic':
     case '国内':
     case '国内版':
       return 'cn'
     case '2':
     case 'global':
+    case 'international':
     case '国际':
     case '国际版':
       return 'global'

@@ -33,13 +33,19 @@ import { readStatus, sendControl } from './host.ts'
 import { installStyles } from './styles.ts'
 import { creditSlot } from './credit-slot.ts'
 import type { WorkBuddyLocaleKey } from './locales.ts'
-import type { WorkBuddyWebAccount, WorkBuddyWebModel, WorkBuddyWebStatus } from '../status-paths.ts'
+import type {
+  AccountHealth,
+  RoutingStrategy,
+  WorkBuddyWebAccount,
+  WorkBuddyWebModel,
+  WorkBuddyWebStatus,
+} from '../status-paths.ts'
 import type { WorkBuddyCredits } from '../upstream.ts'
 
 /** Props the Plugins page delivers to the bundle's configuration entry. */
 export type WorkBuddyConfigPageProps =
   PropsRuntime<'plugins.bundle.config'>
-  & PropsLocale<'workbuddy'>
+  & PropsLocale<'workbuddyPro'>
 
 /** Button classes; interaction states come from the stylesheet. */
 const BTN = 'wb-btn'
@@ -123,15 +129,11 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
 
   /**
    * Redeem an outstanding authorization.
-   *
-   * The upstream does not report the browser approval to us; the host finds out
-   * by redeeming the state, so this is a question, and `pending` is a normal
-   * in-between answer rather than an error.
    */
-  const completeLogin = useCallback(async (state: string): Promise<void> => {
+  const completeLogin = useCallback(async (state: string, silent = false): Promise<void> => {
     if (status === undefined || completing.current) return
     completing.current = true
-    setBusyKey('refresh')
+    if (!silent) setBusyKey('refresh')
     try {
       const result = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
         action: 'login-complete',
@@ -139,7 +141,7 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
       })
       if (!mounted.current) return
       if (result === undefined) {
-        setNotice({ text: t('loginFailed', { reason: t('working') }), kind: 'err' })
+        if (!silent) setNotice({ text: t('loginFailed', { reason: t('working') }), kind: 'err' })
         return
       }
       if (result.state === 'ok') {
@@ -152,13 +154,21 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
         setPending(undefined)
         setNotice({ text: t('loginFailed', { reason: result.reason ?? '' }), kind: 'err' })
       }
-      // A `pending` answer keeps the link and the button so the user can try again
-      // once the browser is actually finished.
     } finally {
       completing.current = false
-      if (mounted.current) setBusyKey(undefined)
+      if (mounted.current && !silent) setBusyKey(undefined)
     }
   }, [status, t, refresh])
+
+  // Auto-poll pending login cleanly every 3.5s (above upstream's 3s floor) so
+  // clicking the link and approving in the browser adds the account automatically.
+  useEffect(() => {
+    if (pending === undefined || status === undefined) return
+    const timer = window.setInterval(() => {
+      void completeLogin(pending.state, true)
+    }, 3_500)
+    return () => { window.clearInterval(timer) }
+  }, [pending, status, completeLogin])
 
   const startLogin = async (region: string): Promise<void> => {
     if (status === undefined || busy) return
@@ -262,10 +272,79 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
     }
   }
 
-  /** Query every account's balance at once, for the credits tab. */
+  /** Query every account's balance at once, updating host scheduler cache too. */
   const queryAllCredits = async (): Promise<void> => {
     if (status === undefined) return
-    await Promise.all(status.accounts.map(account => queryCredits(account.uid)))
+    setBusyKey('credits-all')
+    try {
+      const res = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
+        action: 'refresh-all-credits',
+      })
+      if (res?.state === 'ok') {
+        await refresh()
+        return
+      }
+      await Promise.all(status.accounts.map(account => queryCredits(account.uid)))
+    } finally {
+      if (mounted.current) setBusyKey(undefined)
+    }
+  }
+
+  /** Change the automatic pool routing strategy. */
+  const changeStrategy = async (strategy: RoutingStrategy): Promise<void> => {
+    if (status === undefined) return
+    setBusyKey('strategy')
+    try {
+      const result = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
+        action: 'set-strategy',
+        strategy,
+      })
+      if (mounted.current && result?.state === 'ok') {
+        setNotice({ text: t('strategyUpdated', { strategy }), kind: 'ok' })
+        await refresh()
+      }
+    } finally {
+      if (mounted.current) setBusyKey(undefined)
+    }
+  }
+
+  /** Pin an active account or return to Auto Pool (`null`). */
+  const changePinned = async (uid: string | null): Promise<void> => {
+    if (status === undefined) return
+    setBusyKey(`pin-${uid ?? 'auto'}`)
+    try {
+      const result = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
+        action: 'set-pinned-account',
+        uid,
+      })
+      if (mounted.current && result?.state === 'ok') {
+        setNotice({
+          text: uid === null ? t('pinCleared') : t('pinUpdated', { label: labelOf(status, uid) }),
+          kind: 'ok',
+        })
+        await refresh()
+      }
+    } finally {
+      if (mounted.current) setBusyKey(undefined)
+    }
+  }
+
+  /** Clear cooldowns for one account or the whole pool. */
+  const clearCooldowns = async (uid?: string): Promise<void> => {
+    if (status === undefined) return
+    setBusyKey(`unpark-${uid ?? 'all'}`)
+    try {
+      const result = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
+        action: 'clear-cooldown',
+        ...(uid === undefined ? {} : { uid }),
+      })
+      if (mounted.current && result?.state === 'ok') {
+        setNotice({ text: t('unparkSucceeded'), kind: 'ok' })
+        await refresh()
+      }
+    } finally {
+      if (mounted.current) setBusyKey(undefined)
+    }
   }
 
   /**
@@ -317,9 +396,35 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
     }
   }
 
+  /** Show or hide the `WB Pro` composer quick-launch button in DSH-Go. */
+  const toggleComposerButton = async (enabled: boolean): Promise<void> => {
+    if (status === undefined) return
+    setBusyKey('composer-button')
+    try {
+      const result = await sendControl(status.regions[0]?.controlPath ?? '', status.controlKey, {
+        action: 'set-show-composer-button',
+        enabled,
+      })
+      await refresh()
+      if (mounted.current) {
+        if (result?.state === 'ok') {
+          setNotice({ text: t(enabled ? 'composerButtonOn' : 'composerButtonOff'), kind: 'ok' })
+        } else {
+          setNotice({
+            text: t('actionFailed', { action: t('showComposerButtonFailed'), reason: result?.reason ?? t('working') }),
+            kind: 'err',
+          })
+        }
+      }
+    } finally {
+      if (mounted.current) setBusyKey(undefined)
+    }
+  }
+
   if (view === 'summary') return t('intro')
 
   const maxWindow = status?.regions[0]?.useMaximumContextWindow === true
+  const showComposerButton = status?.pool?.showComposerButton !== false
   /**
    * How many models the maximum-window toggle actually changes, counted from the
    * roster rather than assumed: a region whose models all declare one window is
@@ -445,7 +550,7 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
             >
               {t('cancel')}
             </button>
-            <span className="wb-hint">{t('loginRefreshHint')}</span>
+            <span className="wb-hint">{t('loginAutoPolling')}</span>
           </span>
         </div>
       )}
@@ -481,6 +586,100 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
 
       {status === undefined ? null : (
         <>
+          {status.pool === undefined || status.accounts.length === 0 ? null : (
+            <div className="wb-pool-banner">
+              <div className="wb-pool-stats">
+                <div className="wb-pool-stat">
+                  <span className="wb-pool-stat-label">{t('poolUsableCredits')}</span>
+                  <span className="wb-pool-stat-val">
+                    {status.pool.summary.unlimitedAccounts > 0
+                      ? `${status.pool.summary.usableCredits} + ∞`
+                      : status.pool.summary.usableCredits}
+                    {status.pool.summary.lockedCredits > 0
+                      ? ` (${t('poolLockedCredits', { count: status.pool.summary.lockedCredits })})`
+                      : ''}
+                  </span>
+                </div>
+                <div className="wb-pool-stat">
+                  <span className="wb-pool-stat-label">{t('poolReady')}</span>
+                  <span className="wb-pool-stat-val">
+                    {status.pool.summary.readyAccounts} / {status.pool.summary.totalAccounts}
+                  </span>
+                </div>
+                {status.pool.summary.soonestExpiryMs === undefined ? null : (
+                  <div className="wb-pool-stat">
+                    <span className="wb-pool-stat-label">{t('poolNextExpiry')}</span>
+                    <span className="wb-pool-stat-val">{formatShortDate(status.pool.summary.soonestExpiryMs)}</span>
+                  </div>
+                )}
+                {status.pool.lastServed === undefined ? null : (
+                  <div className="wb-pool-stat">
+                    <span className="wb-pool-stat-label">{t('poolLastActive')}</span>
+                    <span className="wb-pool-stat-val">
+                      {status.pool.lastServed.label} · {status.pool.lastServed.modelId}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="wb-pool-controls">
+                <label className="wb-control-field">
+                  <span>{t('poolStrategyLabel')}</span>
+                  <select
+                    className="wb-select"
+                    value={status.pool.strategy}
+                    disabled={busyKey === 'strategy'}
+                    onChange={(event) => { void changeStrategy(event.target.value as RoutingStrategy) }}
+                  >
+                    <option value="expire-first">{t('strategyExpireFirst')}</option>
+                    <option value="sequential">{t('strategySequential')}</option>
+                    <option value="most-credits">{t('strategyMostCredits')}</option>
+                    <option value="round-robin">{t('strategyRoundRobin')}</option>
+                  </select>
+                </label>
+                <label className="wb-control-field">
+                  <span>{t('poolActiveAccountLabel')}</span>
+                  <select
+                    className="wb-select"
+                    value={status.pool.pinnedUid ?? ''}
+                    disabled={busyKey?.startsWith('pin-') === true}
+                    onChange={(event) => { void changePinned(event.target.value === '' ? null : event.target.value) }}
+                  >
+                    <option value="">{t('poolAutoOption')}</option>
+                    {status.accounts.filter((a) => a.enabled).map((acc) => (
+                      <option key={acc.uid} value={acc.uid}>
+                        {acc.label} ({acc.uid.slice(0, 8)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {status.pool.summary.soonestRecoveryMs === undefined ? null : (
+                  <button
+                    type="button"
+                    className={BTN}
+                    disabled={busyKey === 'unpark-all'}
+                    onClick={() => { void clearCooldowns() }}
+                  >
+                    {t('unparkAll')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <label className="wb-maxrow">
+            <input
+              type="checkbox"
+              checked={showComposerButton}
+              disabled={busyKey === 'composer-button'}
+              onChange={() => { void toggleComposerButton(!showComposerButton) }}
+            />
+            <span className="wb-label">{t('showComposerButton')}</span>
+            <span className="wb-spacer" />
+            <span className="wb-hint">
+              {showComposerButton ? t('showComposerButtonHintOn') : t('showComposerButtonHintOff')}
+            </span>
+          </label>
+
           <div role="tablist" className="wb-tabbar">
             {tabButton('accounts', t('tabAccounts'))}
             {tabButton('models', t('tabModels'))}
@@ -503,6 +702,8 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
                   onCancelLogout={() => { setConfirmingUid(undefined) }}
                   onToggle={(uid, enabled) => runAccountAction({ action: 'set-account-enabled', uid, enabled }, labelOf(status, uid))}
                   onLogout={(uid) => runAccountAction({ action: 'logout', uid }, labelOf(status, uid))}
+                  onPin={(uid, pinned) => changePinned(pinned ? uid : null)}
+                  onUnpark={(uid) => clearCooldowns(uid)}
                 />
               )}
             </div>
@@ -542,7 +743,7 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
                 <button
                   type="button"
                   className={BTN}
-                  disabled={status.accounts.length === 0 || creditsBusy.size > 0}
+                  disabled={status.accounts.length === 0 || creditsBusy.size > 0 || busyKey === 'credits-all'}
                   onClick={() => { void queryAllCredits() }}
                 >
                   {t('creditsRefreshAll')}
@@ -551,20 +752,31 @@ export function WorkBuddyConfigPage({ view, t }: WorkBuddyConfigPageProps): Reac
               {status.accounts.length === 0 ? (
                 <span className="wb-note">{t('creditsNone')}</span>
               ) : (
-                <span className="wb-hint">{t('creditsIntro')}</span>
+                <span className="wb-hint">{t('creditsAutoIntro')}</span>
               )}
               <div className={collapsed ? 'wb-acct-cards wb-acct-cards-collapsed' : 'wb-acct-cards'}>
-                {status.accounts.map(account => (
-                  <CreditCard
-                    key={account.uid}
-                    account={account}
-                    t={t}
-                    credits={credits[account.uid]}
-                    error={creditsError[account.uid]}
-                    busy={creditsBusy.has(account.uid)}
-                    onQuery={() => { void queryCredits(account.uid) }}
-                  />
-                ))}
+                {status.accounts.map(account => {
+                  const cached: WorkBuddyCredits | undefined = credits[account.uid] ?? (
+                    account.credits === undefined
+                      ? undefined
+                      : {
+                          total: account.credits.total,
+                          ...(account.credits.unlimited === true ? { unlimited: true as const } : {}),
+                          accounts: account.credits.packs,
+                        }
+                  )
+                  return (
+                    <CreditCard
+                      key={account.uid}
+                      account={account}
+                      t={t}
+                      credits={cached}
+                      error={creditsError[account.uid]}
+                      busy={creditsBusy.has(account.uid) || busyKey === 'credits-all'}
+                      onQuery={() => { void queryCredits(account.uid) }}
+                    />
+                  )
+                })}
               </div>
             </div>
           ) : null}
@@ -591,7 +803,31 @@ function labelOf(status: WorkBuddyWebStatus, uid: string): string {
  * The grid is `auto-fill` with a minimum width (in the stylesheet), so a narrow
  * settings panel drops to one column rather than squeezing two.
  */
-function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, onAskLogout, onCancelLogout, onToggle, onLogout }: {
+function healthLabel(health: AccountHealth, t: WorkBuddyConfigPageProps['t']): { text: string; cls: string } {
+  switch (health) {
+    case 'ready': return { text: t('healthReady'), cls: 'wb-pill wb-pill-ready' }
+    case 'low': return { text: t('healthLow'), cls: 'wb-pill wb-pill-low' }
+    case 'empty': return { text: t('healthEmpty'), cls: 'wb-pill wb-pill-empty' }
+    case 'cooling': return { text: t('healthCooling'), cls: 'wb-pill wb-pill-cooling' }
+    case 'restricted': return { text: t('healthRestricted'), cls: 'wb-pill wb-pill-restricted' }
+    case 'session_dead': return { text: t('healthSessionDead'), cls: 'wb-pill wb-pill-dead' }
+    case 'disabled': return { text: t('healthDisabled'), cls: 'wb-pill wb-pill-empty' }
+  }
+}
+
+function formatShortDate(ms: number): string {
+  const d = new Date(ms)
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${months[d.getMonth()]} ${d.getDate()}`
+}
+
+function formatCooldownWait(untilMs: number): string {
+  const mins = Math.max(1, Math.ceil((untilMs - Date.now()) / 60_000))
+  if (mins < 60) return `${mins}m`
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`
+}
+
+function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, onAskLogout, onCancelLogout, onToggle, onLogout, onPin, onUnpark }: {
   accounts: readonly WorkBuddyWebAccount[]
   t: WorkBuddyConfigPageProps['t']
   busy: boolean
@@ -602,20 +838,19 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
   onCancelLogout: () => void
   onToggle: (uid: string, enabled: boolean) => Promise<void>
   onLogout: (uid: string) => Promise<void>
+  onPin: (uid: string, pinned: boolean) => Promise<void>
+  onUnpark: (uid: string) => Promise<void>
 }): ReactNode {
   return (
     <div className={collapsed ? 'wb-acct-cards wb-acct-cards-collapsed' : 'wb-acct-cards'}>
       {accounts.map(account => {
         const confirming = confirmingUid === account.uid
         const expiry = expiryOf(account, t)
+        const health = account.health !== undefined ? healthLabel(account.health, t) : undefined
+        const activeCd = account.cooldowns?.find((cd) => cd.untilMs > Date.now())
         return (
           <div key={account.uid} className="wb-acct-card">
             {confirming ? (
-              /*
-               * The confirmation replaces the whole card body. While it is open
-               * the other actions are gone rather than merely disabled: two
-               * competing buttons in one card is how the wrong one gets pressed.
-               */
               <div className="wb-confirm">
                 <span className="wb-label">{t('logoutConfirmTitle', { label: account.label })}</span>
                 <span className="wb-muted">{t('logoutConfirmBody')}</span>
@@ -642,18 +877,58 @@ function AccountCards({ accounts, t, busy, busyKey, confirmingUid, collapsed, on
                     <span className="wb-badge">
                       {account.region === 'cn' ? t('regionCn') : t('regionGlobal')}
                     </span>
+                    {health === undefined ? null : <span className={health.cls}>{health.text}</span>}
+                    {account.isPinned === true ? <span className="wb-pill wb-pill-pin">{t('pinnedTag')}</span> : null}
+                    {account.isLastServed === true ? <span className="wb-pill wb-pill-ready">{t('activeTag')}</span> : null}
                   </div>
                   <div className="wb-acct-meta">
                     <span className="wb-acct-uid">{account.uid.slice(0, 8)}</span>
-                    <span className="wb-acct-sep">·</span>
-                    <span className={account.enabled ? undefined : 'wb-tag-off'}>
-                      {account.enabled ? t('enabledTag') : t('disabledTag')}
-                    </span>
+                    {account.credits === undefined ? null : (
+                      <>
+                        <span className="wb-acct-sep">·</span>
+                        <span>
+                          {account.credits.unlimited === true
+                            ? t('creditsUnlimited')
+                            : `${account.credits.total} ${t('creditsUnit')}`}
+                          {account.credits.soonestExpiryMs !== undefined
+                            ? ` (${t('packExpires', { date: formatShortDate(account.credits.soonestExpiryMs) })})`
+                            : ''}
+                        </span>
+                      </>
+                    )}
+                    {activeCd === undefined ? null : (
+                      <>
+                        <span className="wb-acct-sep">·</span>
+                        <span className="wb-tag-warn">
+                          {activeCd.kind}/{activeCd.scope} {formatCooldownWait(activeCd.untilMs)}
+                        </span>
+                      </>
+                    )}
                     <span className="wb-acct-sep">·</span>
                     <span className={`wb-acct-exp ${expiry.warn ? 'wb-tag-warn' : ''}`}>{expiry.text}</span>
                   </div>
                 </div>
                 <div className="wb-acct-actions">
+                  {activeCd === undefined ? null : (
+                    <button
+                      type="button"
+                      className={BTN}
+                      disabled={busy || busyKey === `unpark-${account.uid}`}
+                      onClick={() => { void onUnpark(account.uid) }}
+                    >
+                      {t('unpark')}
+                    </button>
+                  )}
+                  {!account.enabled ? null : (
+                    <button
+                      type="button"
+                      className={BTN}
+                      disabled={busy || busyKey === `pin-${account.uid}`}
+                      onClick={() => { void onPin(account.uid, account.isPinned !== true) }}
+                    >
+                      {account.isPinned === true ? t('unpin') : t('pin')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={BTN}
@@ -855,6 +1130,18 @@ function CreditCard({ account, t, credits, error, busy, onQuery }: {
             </>
           )}
         </div>
+        {credits !== undefined && credits.accounts.length > 0 ? (
+          <div className="wb-pack-list">
+            {credits.accounts.map((pack, idx) => (
+              <span key={`${pack.packageName}-${idx}`} className="wb-pack-row">
+                {pack.packageName}: {pack.unlimited === true ? t('creditsUnlimited') : `${pack.remain}/${pack.size}`}
+                {pack.expiresAtMs !== undefined
+                  ? ` · ${t('packExpires', { date: formatShortDate(pack.expiresAtMs) })}`
+                  : ''}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
       <div className="wb-credit-slot">{body}</div>
     </div>

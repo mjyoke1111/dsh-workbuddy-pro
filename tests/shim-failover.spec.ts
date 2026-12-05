@@ -132,7 +132,8 @@ describe('shim account failover', () => {
   })
 
   it('stops at the attempt cap even when the pool is larger', async () => {
-    const h = harness(['uid-a', 'uid-b', 'uid-c', 'uid-d', 'uid-e'])
+    const oversized = Array.from({ length: MAX_ACCOUNT_ATTEMPTS + 2 }, (_, i) => `uid-${i + 1}`)
+    const h = harness(oversized)
     const response = await post(h, () => restricted)
 
     expect(h.attempts).toHaveLength(MAX_ACCOUNT_ATTEMPTS)

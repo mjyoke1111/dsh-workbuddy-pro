@@ -89,7 +89,7 @@ export function resolveAppVersion(region: WorkBuddyRegion, config: IdentityConfi
   if (configured !== undefined && configured !== '') {
     if (!validVersion(configured)) {
       throw new Error(
-        `配置的 appVersion 无法用作请求头：${JSON.stringify(configured)}（需形如 5.5.6）`,
+        `Configured appVersion is not header-safe: ${JSON.stringify(configured)} (expected e.g. 5.5.6)`,
       )
     }
     return configured
@@ -133,10 +133,10 @@ export function fallbackChatIdentity(region: WorkBuddyRegion): ChatIdentity {
  */
 export function chatUserAgent(identity: ChatIdentity, region: WorkBuddyRegion): string {
   if (!validVersion(identity.clientVersion)) {
-    throw new Error(`chat User-Agent 的版本不可用：${JSON.stringify(identity.clientVersion)}`)
+    throw new Error(`Invalid chat User-Agent version: ${JSON.stringify(identity.clientVersion)}`)
   }
   if (identity.cliVersion !== undefined && !validVersion(identity.cliVersion)) {
-    throw new Error(`chat User-Agent 的 CLI 版本不可用：${JSON.stringify(identity.cliVersion)}`)
+    throw new Error(`Invalid chat User-Agent CLI version: ${JSON.stringify(identity.cliVersion)}`)
   }
   const product = region === 'global' ? 'WorkBuddy AI' : 'WorkBuddy'
   const parts = [`WorkBuddy/${identity.clientVersion}`, `${product}/${identity.clientVersion}`]
@@ -144,18 +144,9 @@ export function chatUserAgent(identity: ChatIdentity, region: WorkBuddyRegion): 
   return parts.join(' ')
 }
 
-/**
- * Build the App-shaped User-Agent for catalog requests.
- *
- * The product token has **no space** and no repetition: `WorkBuddyAI/<ver>` is
- * the form measured to reach the App roster; the spaced form is rejected with
- * 400/12403.
- *
- * @throws Error - the version is unusable.
- */
 export function appUserAgent(version: string): string {
   if (!validVersion(version)) {
-    throw new Error(`catalog User-Agent 的版本不可用：${JSON.stringify(version)}`)
+    throw new Error(`Invalid catalog User-Agent version: ${JSON.stringify(version)}`)
   }
   return `WorkBuddyAI/${version}`
 }

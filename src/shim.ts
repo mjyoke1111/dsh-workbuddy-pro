@@ -24,15 +24,19 @@ import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import {
   demoteInstructionMessage,
+  deriveConversationId,
   extractDisplayErrorMessage,
   isChannelBlock,
   prepareChatBody,
   WorkBuddyUpstreamClient,
   type UpstreamErrorKind,
 } from './upstream.ts'
-import { stateFilePath } from './credentials.ts'
+import { displayNameOf, stateFilePath, type WorkBuddyCredential } from './credentials.ts'
 import { refreshCredential } from './refresh.ts'
 import { rewriteChannelFingerprints } from './channel-rewrite.ts'
+import { LOG_PREFIX } from './brand.ts'
+import { scopeForKind, type CooldownReasonKind } from './scoped-cooldown.ts'
+import type { RequestRoutingContext } from './pool-scheduler.ts'
 
 /**
  * How long an upstream failure parks an account out of selection.
@@ -65,12 +69,47 @@ export const FAILURE_COOLDOWN_MS: Readonly<
   account_restricted: 30 * 60_000,
 }
 
+/** Longest park a single failure may impose, however far ahead `resetAt` claims. */
+export const QUOTA_COOLDOWN_MAX_MS = 26 * 60 * 60_000
+
+/**
+ * Fail the turn without calling upstream when every enabled account is parked
+ * for longer than this for the requested model.
+ */
+export const POOL_PARKED_FAILFAST_MS = 5 * 60_000
+
+/** Format an epoch instant locally plus a human-readable relative countdown. */
+export function formatResetAt(untilMs: number, now: number = Date.now()): string {
+  const totalMinutes = Math.max(0, Math.round((untilMs - now) / 60_000))
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  const wait = hours === 0 ? `${minutes}m` : `${hours}h ${String(minutes).padStart(2, '0')}m`
+  const clock = new Date(untilMs).toLocaleString('en-AU', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  return `${clock} (in ${wait})`
+}
+
 /**
  * The cooldown a failure class warrants, or `undefined` for classes that must
  * not park an account (`session_dead` is "sign in again", `not_found`/`client`
  * are request-shape problems that would fail identically on any account).
+ *
+ * When a `soft_rate` response carries `resetAtMs`, honours that instant bounded
+ * between `FAILURE_COOLDOWN_MS.soft_rate` and {@link QUOTA_COOLDOWN_MAX_MS}.
  */
-export function cooldownForKind(kind: UpstreamErrorKind, now: number = Date.now()): number | undefined {
+export function cooldownForKind(
+  kind: UpstreamErrorKind,
+  now: number = Date.now(),
+  resetAtMs?: number,
+): number | undefined {
+  if (kind === 'soft_rate' && resetAtMs !== undefined && resetAtMs > now) {
+    return Math.min(Math.max(resetAtMs, now + FAILURE_COOLDOWN_MS.soft_rate), now + QUOTA_COOLDOWN_MAX_MS)
+  }
   const ms = kind === 'hard_credit' || kind === 'soft_rate' || kind === 'server' || kind === 'account_restricted'
     ? FAILURE_COOLDOWN_MS[kind]
     : undefined
@@ -99,7 +138,13 @@ export const SESSION_DEAD_PARK_MS = 5 * 60_000
  * failed on, so a fourth attempt would be looking at a pool that has just been
  * marked unusable. Exceeding it means the problem is not the account.
  */
-export const MAX_ACCOUNT_ATTEMPTS = 3
+/**
+ * Maximum distinct accounts one request may try on account-shaped failures.
+ *
+ * Sized for multi-account pools (e.g. 7–8 accounts) while still bounded; the
+ * failover loop exits immediately once no untried selectable account remains.
+ */
+export const MAX_ACCOUNT_ATTEMPTS = 8
 
 /**
  * How long a channel-check rejection is remembered.
@@ -199,12 +244,28 @@ export interface WorkBuddyShim {
   close(): Promise<void>
 }
 
+/** Telemetry callback fired once per completed chat request. */
+export interface ShimRequestTelemetry {
+  uid: string
+  label: string
+  region: WorkBuddyCredential['region']
+  modelId: string
+  isFreeModel: boolean
+  ok: boolean
+  kind?: UpstreamErrorKind
+  atMs: number
+}
+
 /** Constructor dependencies. */
 export interface WorkBuddyShimOptions {
   store: WorkBuddyCredentialStore
   client: Pick<WorkBuddyUpstreamClient, 'chatStream'>
   catalog: WorkBuddyCatalog
   logger?: ShimLogger
+  /** Called after every chat attempt settles so telemetry & credit sync stay live. */
+  onRequestComplete?: (event: ShimRequestTelemetry) => void
+  /** Whether to send a deterministic `X-Conversation-ID` derived from `(uid, sessionKey)`. */
+  useStableConversationId?: () => boolean
 }
 
 const REQUEST_BODY_LIMIT = 64 * 1024 * 1024
@@ -260,7 +321,7 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
  * is the boundary, and the upstream credential comes from the store alone.
  */
 export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShim {
-  const { store, client, catalog } = options
+  const { store, client, catalog, onRequestComplete, useStableConversationId } = options
   const logger = options.logger
 
   // Per-process shared secret. Lives only in memory; the adapter resolves it
@@ -360,235 +421,250 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     }
   }
 
+  /** Extract model id and free-tier flag from an outbound chat JSON body. */
+  function routingContextFor(rawBody: string): RequestRoutingContext {
+    let modelId: string | undefined
+    try {
+      const parsed = JSON.parse(rawBody) as Record<string, unknown>
+      if (typeof parsed['model'] === 'string' && parsed['model'].trim() !== '') {
+        modelId = parsed['model'].trim()
+      }
+    } catch {
+      // Unparseable JSON falls through to upstream validation unchanged.
+    }
+    if (modelId === undefined) return {}
+    const info = catalog.roster().find((m) => m.id === modelId)
+      ?? catalog.fallback().find((m) => m.id === modelId)
+    const isFreeModel = info?.billing?.free === true
+    return { modelId, isFreeModel }
+  }
+
+  /** Record a failure using scoped cooldowns when available, else flat fallback. */
+  function recordAccountFailure(
+    uid: string,
+    kind: CooldownReasonKind,
+    untilMs: number,
+    routing: RequestRoutingContext,
+    detail?: string,
+  ): void {
+    if (kind === 'hard_credit') {
+      store.noteCredits?.(uid, 0)
+    }
+    if (store.noteScopedFailure !== undefined) {
+      const target = scopeForKind(kind, routing.modelId)
+      store.noteScopedFailure({
+        uid,
+        scope: target.scope,
+        ...(target.modelId === undefined ? {} : { modelId: target.modelId }),
+        kind,
+        untilMs,
+        ...(detail === undefined ? {} : { detail }),
+      })
+    } else {
+      store.noteFailure(uid, untilMs)
+    }
+  }
+
+  /** Build optional conversation id option when stable ids are enabled. */
+  function chatOptionsFor(uid: string, sessionKey: string | undefined): { conversationId?: string } | undefined {
+    if (sessionKey === undefined || useStableConversationId?.() !== true) return undefined
+    return { conversationId: deriveConversationId(uid, sessionKey) }
+  }
+
   async function chatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isJsonContentType(req)) {
       writeOpenAIError(res, 415, 'unsupported_media_type', 'Content-Type must be application/json')
       return
     }
-    // Session affinity: pi-ai forwards DSH's `sessionId` as `x-session-id`
-    // (configured in adapter.ts). The store pins that conversation to one
-    // account so a multi-turn exchange does not hop accounts mid-context.
-    // This header is internal (pi-ai → shim) and never forwarded upstream.
     const affinityHeader = req.headers['x-session-id']
     const sessionKey = typeof affinityHeader === 'string' && affinityHeader !== ''
       ? affinityHeader
       : undefined
 
+    const raw = (await readBody(req)).toString('utf8')
+    const routing = routingContextFor(raw)
+    const prepared = prepareChatBody(raw)
+
+    // Fail fast when every enabled account is parked for this model beyond a
+    // transient rate limit (e.g. spent daily window or all accounts restricted).
+    const poolParkedUntil = await store.earliestReadyAt?.(routing)
+    if (poolParkedUntil !== undefined && poolParkedUntil - Date.now() > POOL_PARKED_FAILFAST_MS) {
+      writeOpenAIError(
+        res,
+        429,
+        'soft_rate',
+        `workbuddy quota exhausted on every account; next window opens ${formatResetAt(poolParkedUntil)}`,
+      )
+      return
+    }
+
     let credential
     try {
-      credential = await store.resolve(sessionKey)
+      credential = await store.resolve(sessionKey, { request: routing })
     } catch (error: unknown) {
       writeOpenAIError(res, 401, 'not_signed_in', String(error))
       return
     }
 
-    const raw = (await readBody(req)).toString('utf8')
-    const prepared = prepareChatBody(raw)
-
     const controller = new AbortController()
     req.on('close', () => controller.abort())
-    // Once this gateway has blocked one instruction message it will block the
-    // next one too — the check is on the prompt text, which does not change
-    // between turns. Sending the doomed attempt every time would double the
-    // upstream request count and add a wasted round trip to every message, so
-    // the rejection is remembered for a while and the retry is sent directly.
-    // Bounded by a TTL so a changed gateway is re-probed instead of being
-    // demoted forever.
-    // CN first: neutralize the fingerprints the gateway compares, which keeps
-    // the instructions in `system` where their authority belongs. Then, if a
-    // rejection is still remembered, skip straight to the role demotion.
     let outbound = credential.region === 'cn' ? rewriteChannelFingerprints(prepared) : prepared
     if (Date.now() < channelBlockedUntil) outbound = demoteInstructionMessage(outbound)
-    // Accounts already tried by *this* request. A failure that says "this
-    // account cannot serve you" is worth one more attempt on another one, but
-    // never on an account that just failed two lines ago.
     const attempted: string[] = [credential.uid]
     const parked = new Set<string>()
     let sessionParked = false
-    let result = await client.chatStream(credential, outbound, controller.signal)
+    let result = await client.chatStream(
+      credential,
+      outbound,
+      controller.signal,
+      chatOptionsFor(credential.uid, sessionKey),
+    )
 
-    /**
-     * Recover from a rejected access token.
-     *
-     * The upstream retires a session's tokens when the same account signs in
-     * elsewhere, but the stored access token keeps its future `expiresAtMs` —
-     * so the lazy refresh in the store never fires and every request would keep
-     * presenting a dead token until its nominal expiry (days later).
-     *
-     * A 401 arrives before any of the stream does, so re-sending the same body
-     * is safe here in a way a mid-stream retry never would be: nothing has been
-     * delivered, and the only thing that changed is the credential. One attempt
-     * only — if a fresh token is rejected too, the cause is not the credential.
-     */
     if (!result.ok && result.status === 401 && credential.refreshToken !== '') {
       const outcome = await refreshCredential(credential.uid, {
         force: true,
         staleAccessToken: credential.accessToken,
       })
       if (outcome.status === 'failed') {
-        logger?.warn(`dsh-workbuddy-oauth: refresh failed for uid=${credential.uid.slice(0, 8)}: ${outcome.reason}`)
+        logger?.warn(`${LOG_PREFIX}: refresh failed for uid=${credential.uid.slice(0, 8)}: ${outcome.reason}`)
         if (outcome.permanent === true) {
-          // Signing in again is the only fix; park the account so the rest of
-          // the pool can serve instead of retrying a dead session each turn.
-          store.noteFailure(credential.uid, Date.now() + SESSION_DEAD_PARK_MS)
+          recordAccountFailure(
+            credential.uid,
+            'session_dead',
+            Date.now() + SESSION_DEAD_PARK_MS,
+            routing,
+            outcome.reason,
+          )
           sessionParked = true
         }
       } else {
         credential = outcome.credential
-        result = await client.chatStream(credential, outbound, controller.signal)
+        result = await client.chatStream(
+          credential,
+          outbound,
+          controller.signal,
+          chatOptionsFor(credential.uid, sessionKey),
+        )
       }
     }
 
-    /**
-     * Fallback for a fingerprint the rewrite table has not learned yet.
-     *
-     * `rewriteChannelFingerprints` already ran on CN, so reaching here means the
-     * gateway matched something outside the table. The scan only reads `system`,
-     * so re-issuing the instruction message as `user` gets past a check of any
-     * wording — at the cost of instruction authority, which is why it is the
-     * second choice and why the rejection is remembered.
-     */
     if (!result.ok && result.status === 400 && isChannelBlock(result.message)) {
       channelBlockedUntil = Date.now() + CHANNEL_BLOCK_MEMORY_MS
       const demoted = demoteInstructionMessage(outbound)
       if (demoted !== outbound) {
-        logger?.warn('dsh-workbuddy-oauth: gateway blocked the system message (11128); retrying it as a user message')
+        logger?.warn(`${LOG_PREFIX}: gateway blocked the system message (11128); retrying it as a user message`)
         outbound = demoted
-        result = await client.chatStream(credential, outbound, controller.signal)
+        result = await client.chatStream(
+          credential,
+          outbound,
+          controller.signal,
+          chatOptionsFor(credential.uid, sessionKey),
+        )
       }
     }
 
-    /**
-     * Fail the request over to another account when the failure is about the
-     * *account*, not the request.
-     *
-     * Every attempt above sends the same body to the same account. When the
-     * upstream answers "this account is out of credit / rate-limited / broken /
-     * restricted" (403/11140 included), another signed-in account would answer
-     * the same body fine — so failing here would be reporting the pool's
-     * problem as the user's.
-     *
-     * This is safe only because it happens **before** any byte reaches the
-     * caller: a failed attempt produced an error response, never a partial
-     * stream, so the retry is invisible and cannot duplicate output. That is
-     * also why this is not the "retry on another account" rule the README used
-     * to rule out — that one was about re-sending a request whose stream had
-     * already started.
-     *
-     * Bounded at {@link MAX_ACCOUNT_ATTEMPTS} total attempts, and the accounts
-     * already tried are excluded from selection, so a pool of dead accounts
-     * costs a bounded number of round trips rather than a loop.
-     */
     while (!result.ok) {
       const kind = result.kind
       const accountShaped = kind === 'hard_credit'
         || kind === 'soft_rate'
         || kind === 'server'
         || kind === 'account_restricted'
-        // Only after the refresh was refused as well: at that point nothing on
-        // this account can serve, and a plain 401 (one the refresh fixed) never
-        // reaches this loop.
         || (kind === 'session_dead' && sessionParked)
       if (!accountShaped || attempted.length >= MAX_ACCOUNT_ATTEMPTS) break
 
-      // Park before looking for a replacement: the next `resolve` must not see
-      // this account as selectable even if the class is one affinity would
-      // otherwise hand back.
-      const until = cooldownForKind(kind)
-      if (until !== undefined) {
-        store.noteFailure(credential.uid, until)
+      const until = cooldownForKind(kind, Date.now(), result.resetAtMs)
+      if (until !== undefined && kind !== 'session_dead') {
+        recordAccountFailure(
+          credential.uid,
+          kind,
+          until,
+          routing,
+          extractDisplayErrorMessage(result.message)?.slice(0, 120),
+        )
         parked.add(credential.uid)
       }
 
       let next
       try {
-        // A copy, not the live array: `attempted` grows on the next iteration, and
-        // a store that kept the reference would silently widen its own exclusion.
-        next = await store.resolve(sessionKey, { exclude: [...attempted] })
+        next = await store.resolve(sessionKey, { exclude: [...attempted], request: routing })
       } catch {
-        // No other account can serve. Fall through to the original failure:
-        // "the account was restricted" is a far more useful answer than
-        // "not signed in".
         break
       }
       if (attempted.includes(next.uid)) break
 
       attempted.push(next.uid)
       logger?.warn(
-        `dsh-workbuddy-oauth: uid=${credential.uid.slice(0, 8)} ${kind}; `
+        `${LOG_PREFIX}: uid=${credential.uid.slice(0, 8)} ${kind}; `
         + `failing over to uid=${next.uid.slice(0, 8)} (attempt ${attempted.length}/${MAX_ACCOUNT_ATTEMPTS})`,
       )
       credential = next
-      // The replacement's session state is unknown, so the parked flag — which
-      // belongs to the account just abandoned — does not carry over.
       sessionParked = false
-      result = await client.chatStream(credential, outbound, controller.signal)
+      result = await client.chatStream(
+        credential,
+        outbound,
+        controller.signal,
+        chatOptionsFor(credential.uid, sessionKey),
+      )
     }
 
-    // One line per request naming the serving account. This is the only
-    // observable evidence of selection behaviour: alternating uids mean rotation,
-    // a repeated uid within one conversation means affinity held, and an account
-    // dropping out after a failure means cooldown parked it.
-    //
-    // The uid is already a non-personal identifier (the credential file name),
-    // and only its first 8 characters are logged — enough to tell accounts apart
-    // without publishing a full identifier. The nickname is deliberately not
-    // logged: it can be a phone number, which is why `displayNameOf` masks it.
     logger?.info(
-      `dsh-workbuddy-oauth: chat ${result.ok ? 'ok' : result.kind} via uid=${credential.uid.slice(0, 8)}`
+      `${LOG_PREFIX}: chat ${result.ok ? 'ok' : result.kind} via uid=${credential.uid.slice(0, 8)}`
+      + `${routing.modelId === undefined ? '' : ` model=${routing.modelId}`}`
       + `${sessionKey === undefined ? ' (no session)' : ''}`,
     )
 
+    onRequestComplete?.({
+      uid: credential.uid,
+      label: displayNameOf(credential),
+      region: credential.region,
+      modelId: routing.modelId ?? '(unknown)',
+      isFreeModel: routing.isFreeModel === true,
+      ok: result.ok,
+      ...(result.ok ? {} : { kind: result.kind }),
+      atMs: Date.now(),
+    })
+
     if (!result.ok) {
-      // Request-shape failures are the ones a user cannot act on and cannot
-      // report usefully: the host shows only the upstream's localized sentence
-      // ("请求被拦截，请重新发送"), which names no field. Log what the upstream
-      // actually answered plus the *shape* of what we sent — key names, message
-      // roles, tool count — and never the text of a message, which is the
-      // user's own conversation. Both lines are safe to paste into an issue.
       logger?.warn(
-        `dsh-workbuddy-oauth: upstream ${result.status} ${result.kind}: ${result.message.slice(0, 600)}`,
+        `${LOG_PREFIX}: upstream ${result.status} ${result.kind}: ${result.message.slice(0, 600)}`,
       )
-      logger?.warn(`dsh-workbuddy-oauth: request shape ${describeChatBody(outbound)}`)
+      logger?.warn(`${LOG_PREFIX}: request shape ${describeChatBody(outbound)}`)
       if (result.kind === 'client' && requestDumpEnabled()) {
-        // Structure alone cannot explain a gateway that rejects on *content*
-        // (the 11128 check) — the bytes are needed. But those bytes are the
-        // user's own conversation, so this is opt-in: a released plugin never
-        // writes prompts to disk unless the operator asked for it.
         const dumpPath = stateFilePath('last-failed-request.json')
         try {
           await mkdir(stateFilePath('.'), { recursive: true })
           await writeFile(dumpPath, outbound, { mode: 0o600 })
-          logger?.warn(`dsh-workbuddy-oauth: failed request body written to ${dumpPath}`)
+          logger?.warn(`${LOG_PREFIX}: failed request body written to ${dumpPath}`)
         } catch {
           // A failed diagnostic must never mask the real failure.
         }
       }
 
-      // Park the account out of selection when the failure is account-shaped.
-      // The next request then rotates to another account instead of hitting the
-      // same wall immediately. Request-shape failures (client/not_found) and
-      // session-dead are deliberately not cooled. An account the failover loop
-      // already parked is skipped: the same uid recorded twice would read as two
-      // failures in the store for one upstream answer.
-      const until = cooldownForKind(result.kind)
-      if (until !== undefined && !parked.has(credential.uid)) store.noteFailure(credential.uid, until)
+      const until = cooldownForKind(result.kind, Date.now(), result.resetAtMs)
+      if (
+        until !== undefined
+        && !parked.has(credential.uid)
+        && (result.kind === 'hard_credit'
+          || result.kind === 'soft_rate'
+          || result.kind === 'server'
+          || result.kind === 'account_restricted')
+      ) {
+        recordAccountFailure(
+          credential.uid,
+          result.kind,
+          until,
+          routing,
+          extractDisplayErrorMessage(result.message)?.slice(0, 120),
+        )
+      }
 
-      const detail = extractDisplayErrorMessage(result.message)
-        // A gateway 401 has no JSON envelope to read a message out of — the body
-        // is the APISIX HTML page. Passing that through surfaced in the UI as
-        // the host's generic "invalid API key" banner, which names the symptom
-        // and not the action; say what to do instead.
-        ?? (result.kind === 'session_dead' && isHtmlBody(result.message)
-          ? '登录会话已被上游作废（账号可能在别处重新登录过），请重新执行 /wb-login 完成登录。'
-          : result.message.slice(0, 400))
-      // The host adapter classifies any error text containing a bare
-      // `401`/`403` word as AUTH, which would mask business errors (safety
-      // review, illegal request) behind an "invalid API key" banner. Only
-      // session failures keep the status note — every 401 classifies as
-      // session_dead, so genuine auth errors stay recognisable. Known
-      // residue: an extracted display text that itself names 403 still trips
-      // the host heuristic; the real text wins over hiding the number.
+      const preferLocale = credential.region === 'cn' ? 'zh' : 'en'
+      const detail = result.kind === 'soft_rate' && result.resetAtMs !== undefined && result.resetAtMs > Date.now()
+        ? `${extractDisplayErrorMessage(result.message, preferLocale) ?? 'quota exceeded'} (resets ${formatResetAt(result.resetAtMs)})`
+        : extractDisplayErrorMessage(result.message, preferLocale)
+          ?? (result.kind === 'session_dead' && isHtmlBody(result.message)
+            ? 'Session invalidated upstream (the account may have signed in elsewhere). Please run /wb-login again.'
+            : result.message.slice(0, 400))
       const statusNote = (result.status === 401 || result.status === 403) && result.kind !== 'session_dead'
         ? ''
         : ` (http ${result.status})`

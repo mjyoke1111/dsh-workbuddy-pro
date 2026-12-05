@@ -31,8 +31,11 @@ import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 import {
   WORKBUDDY_CONTROL_KEY_HEADER,
   WORKBUDDY_CONTROL_PATH,
+  type RoutingStrategy,
   type WorkBuddyControlResult,
 } from './status-paths.ts'
+import { isRoutingStrategy } from './pool-scheduler.ts'
+import { LOG_PREFIX } from './brand.ts'
 
 /** Largest control body accepted; these payloads are a few dozen bytes. */
 const MAX_BODY_BYTES = 4096
@@ -49,6 +52,11 @@ export type WorkBuddyControlAction =
   | { action: 'set-model-visible'; region: string; modelId: string; visible: boolean }
   | { action: 'set-maximum-context-window'; enabled: boolean }
   | { action: 'refresh-credits'; uid: string }
+  | { action: 'refresh-all-credits' }
+  | { action: 'set-strategy'; strategy: RoutingStrategy }
+  | { action: 'set-pinned-account'; uid: string | null }
+  | { action: 'clear-cooldown'; uid?: string }
+  | { action: 'set-show-composer-button'; enabled: boolean }
 
 /** Constructor dependencies. */
 export interface WorkBuddyControlRouteOptions {
@@ -112,6 +120,16 @@ export interface WorkBuddyControlRouteOptions {
    * without a second status round-trip.
    */
   refreshCredits?: (uid: string) => Promise<WorkBuddyControlResult>
+  /** Refresh credit balances for every signed-in account and update the pool scheduler. */
+  refreshAllCredits?: () => Promise<WorkBuddyControlResult>
+  /** Change the automatic pool routing strategy. */
+  setStrategy?: (strategy: RoutingStrategy) => Promise<WorkBuddyControlResult>
+  /** Pin one account as active, or pass `null` to return to Auto Pool. */
+  setPinnedAccount?: (uid: string | null) => Promise<WorkBuddyControlResult>
+  /** Clear cooldowns for one uid, or every account when `uid` is omitted. */
+  clearCooldown?: (uid?: string) => Promise<WorkBuddyControlResult>
+  /** Show or hide the `WB Pro` composer quick-launch button in DSH-Go. */
+  setShowComposerButton?: (enabled: boolean) => Promise<WorkBuddyControlResult>
   /** Route path to mount; defaults to {@link WORKBUDDY_CONTROL_PATH}. */
   path?: string
 }
@@ -213,6 +231,31 @@ function parseAction(text: string): WorkBuddyControlAction | undefined {
     const uid = wrapped['uid']
     if (typeof uid !== 'string' || uid.trim() === '') return undefined
     return { action: 'refresh-credits', uid: uid.trim() }
+  }
+  if (action === 'refresh-all-credits') {
+    return { action: 'refresh-all-credits' }
+  }
+  if (action === 'set-strategy') {
+    const strategy = wrapped['strategy']
+    if (!isRoutingStrategy(strategy)) return undefined
+    return { action: 'set-strategy', strategy }
+  }
+  if (action === 'set-pinned-account') {
+    const uid = wrapped['uid']
+    if (uid === null) return { action: 'set-pinned-account', uid: null }
+    if (typeof uid !== 'string' || uid.trim() === '') return undefined
+    return { action: 'set-pinned-account', uid: uid.trim() }
+  }
+  if (action === 'clear-cooldown') {
+    const uid = wrapped['uid']
+    if (uid === undefined || uid === null || uid === '') return { action: 'clear-cooldown' }
+    if (typeof uid !== 'string') return undefined
+    return { action: 'clear-cooldown', uid: uid.trim() }
+  }
+  if (action === 'set-show-composer-button') {
+    const enabled = wrapped['enabled']
+    if (typeof enabled !== 'boolean') return undefined
+    return { action: 'set-show-composer-button', enabled }
   }
   return undefined
 }
@@ -318,6 +361,46 @@ export function workBuddyControlHandler(
         json(res, 200, await deps.refreshCredits(action.uid))
         return
       }
+      if (action.action === 'refresh-all-credits') {
+        if (deps.refreshAllCredits === undefined) {
+          json(res, 404, { error: 'refresh-all-credits-not-supported' })
+          return
+        }
+        json(res, 200, await deps.refreshAllCredits())
+        return
+      }
+      if (action.action === 'set-strategy') {
+        if (deps.setStrategy === undefined) {
+          json(res, 404, { error: 'strategy-not-supported' })
+          return
+        }
+        json(res, 200, await deps.setStrategy(action.strategy))
+        return
+      }
+      if (action.action === 'set-pinned-account') {
+        if (deps.setPinnedAccount === undefined) {
+          json(res, 404, { error: 'pin-not-supported' })
+          return
+        }
+        json(res, 200, await deps.setPinnedAccount(action.uid))
+        return
+      }
+      if (action.action === 'clear-cooldown') {
+        if (deps.clearCooldown === undefined) {
+          json(res, 404, { error: 'clear-cooldown-not-supported' })
+          return
+        }
+        json(res, 200, await deps.clearCooldown(action.uid))
+        return
+      }
+      if (action.action === 'set-show-composer-button') {
+        if (deps.setShowComposerButton === undefined) {
+          json(res, 404, { error: 'composer-button-toggle-not-supported' })
+          return
+        }
+        json(res, 200, await deps.setShowComposerButton(action.enabled))
+        return
+      }
       json(res, 200, await deps.probe(action.model))
     } catch (error: unknown) {
       json(res, 500, { error: error instanceof Error ? error.message : String(error) })
@@ -341,5 +424,5 @@ export function registerWorkBuddyControlRoute(
     return () => {
       dispose()
     }
-  }, 'dsh-workbuddy-oauth: control route')
+  }, `${LOG_PREFIX}: control route`)
 }

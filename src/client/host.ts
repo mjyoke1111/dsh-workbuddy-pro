@@ -13,6 +13,7 @@
 import {
   WORKBUDDY_STATUS_PATH,
   WORKBUDDY_CONTROL_KEY_HEADER,
+  type RoutingStrategy,
   type WorkBuddyControlResult,
   type WorkBuddyCredits,
   type WorkBuddyWebRegion,
@@ -64,6 +65,11 @@ export type ControlRequest =
   | { action: 'set-model-visible'; region: string; modelId: string; visible: boolean }
   | { action: 'set-maximum-context-window'; enabled: boolean }
   | { action: 'refresh-credits'; uid: string }
+  | { action: 'refresh-all-credits' }
+  | { action: 'set-strategy'; strategy: RoutingStrategy }
+  | { action: 'set-pinned-account'; uid: string | null }
+  | { action: 'clear-cooldown'; uid?: string }
+  | { action: 'set-show-composer-button'; enabled: boolean }
 
 /**
  * POST one control action.
@@ -94,10 +100,10 @@ export async function sendControl(
       ...typeof wrapped['reason'] === 'string' ? { reason: wrapped['reason'] } : {},
       ...typeof wrapped['url'] === 'string' ? { url: wrapped['url'] } : {},
       ...typeof wrapped['loginState'] === 'string' ? { loginState: wrapped['loginState'] } : {},
-      // Credits ride on the refresh-credits answer; a hand-maintained field list
-      // is exactly how this answer lost them the first time (the card showed
-      // "查询失败: credits" for a request that had succeeded). The structural
-      // check below is the contract, not a field list to extend by hand.
+      ...typeof wrapped['strategy'] === 'string' ? { strategy: wrapped['strategy'] as RoutingStrategy } : {},
+      ...(typeof wrapped['pinnedUid'] === 'string' || wrapped['pinnedUid'] === null
+        ? { pinnedUid: wrapped['pinnedUid'] as string | null }
+        : {}),
       ...isCreditsShape(wrapped['credits']) ? { credits: wrapped['credits'] } : {},
     }
   } catch {

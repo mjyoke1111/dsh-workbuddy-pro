@@ -182,30 +182,24 @@ export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Pr
     // be created in a directory that does not exist yet. An account that was
     // never signed in is a normal answer ("sign in again"), not an fs error.
     if ((await readCredential(path)) === undefined) {
-      return { status: 'failed', reason: '账号凭据不存在或已损坏，请重新登录。' } as const
+      return { status: 'failed', reason: 'Stored credential is missing or damaged; please sign in again.' } as const
     }
 
-    // The lock spans the network call on purpose: it is what keeps two
-    // processes from spending the same rotating refresh token. The wait is
-    // generous for that reason.
     return withFileLock(path, async () => {
-      // Re-read inside the lock: another writer may have refreshed already.
       const stored = await readCredential(path)
       if (stored === undefined) {
-        return { status: 'failed', reason: '账号凭据不存在或已损坏，请重新登录。' } as const
+        return { status: 'failed', reason: 'Stored credential is missing or damaged; please sign in again.' } as const
       }
       const now = (deps.now ?? Date.now)()
       if (deps.force === true && deps.staleAccessToken !== undefined
         && stored.accessToken !== deps.staleAccessToken) {
-        // Another request already replaced the rejected token; hand that back
-        // rather than rotating a second time.
         return { status: 'not-needed', credential: stored } as const
       }
       if (deps.force !== true && !needsRefresh(stored, now)) {
         return { status: 'not-needed', credential: stored } as const
       }
       if (stored.refreshToken === '') {
-        return { status: 'failed', reason: '没有 refresh token，需要重新登录。', permanent: true } as const
+        return { status: 'failed', reason: 'No refresh token available; please sign in again.', permanent: true } as const
       }
 
       const fetchImpl = deps.fetchImpl ?? fetch
@@ -221,7 +215,7 @@ export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Pr
       } catch (error) {
         return {
           status: 'failed',
-          reason: `刷新请求失败：${error instanceof Error ? error.message : String(error)}`,
+          reason: `Token refresh request failed: ${error instanceof Error ? error.message : String(error)}`,
         } as const
       }
 
@@ -230,7 +224,7 @@ export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Pr
       try {
         payload = JSON.parse(text)
       } catch {
-        return { status: 'failed', reason: `刷新响应不是 JSON（HTTP ${response.status}）` } as const
+        return { status: 'failed', reason: `Token refresh returned non-JSON (HTTP ${response.status})` } as const
       }
 
       const tokens = extractTokens(payload)
@@ -239,14 +233,9 @@ export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Pr
           typeof payload === 'object' && payload !== null && 'msg' in payload
             ? String((payload as Record<string, unknown>)['msg'])
             : `HTTP ${response.status}`
-        // A 401 here is the refresh token being refused (`invalid_grant`,
-        // `12153:refresh token failed`), with one measured shape worth naming:
-        // 「Refresh token issued before the user session started」 — the account
-        // signed in somewhere else afterwards, which retires this session's
-        // tokens while the stored access token keeps a future `expiresAtMs`.
         return {
           status: 'failed',
-          reason: `刷新未返回新 token：${message}`,
+          reason: `Token refresh returned no new access token: ${message}`,
           permanent: response.status === 401,
         } as const
       }

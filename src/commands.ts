@@ -42,6 +42,10 @@ import { disabledUids, setAccountDisabled } from './account-state.ts'
 import { LoginClient, LoginExpiredError, LoginPendingError, parseRegionInput } from './oauth.ts'
 import { regionEndpoints, type WorkBuddyRegion } from './region.ts'
 import { PLUGIN_VERSION } from './version.ts'
+import { PLUGIN_PACKAGE_NAME } from './brand.ts'
+import { ALL_ROUTING_STRATEGIES, isRoutingStrategy, type RoutingStrategy } from './pool-scheduler.ts'
+import type { PoolStateDocument } from './pool-state.ts'
+import { msg, type HostLocale } from './i18n.ts'
 
 export type { CommandResult }
 
@@ -78,14 +82,11 @@ export const POLL_ATTEMPTS = 20
 /** Gap between polls. Matches the flow's observed pace and stays above the client's own floor. */
 export const POLL_INTERVAL_MS = 3_000
 
-/** The option label that means "I finished in the browser". */
-const CONFIRM_LABEL = '已完成授权，继续'
-
 /** Sleep, abortable so a cancelled command stops waiting promptly. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted === true) {
-      reject(new Error('已取消'))
+      reject(new Error('cancelled'))
       return
     }
     const timer = setTimeout(() => {
@@ -94,125 +95,171 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms)
     const onAbort = (): void => {
       clearTimeout(timer)
-      reject(new Error('已取消'))
+      reject(new Error('cancelled'))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
 /** Format a token expiry for display, plus a coarse "time left" hint. */
-function describeExpiry(credential: WorkBuddyCredential, now = Date.now()): string {
+function describeExpiry(credential: WorkBuddyCredential, now = Date.now(), locale: HostLocale = 'en'): string {
   const remainingMs = credential.expiresAtMs - now
-  if (remainingMs <= 0) return '已过期（下次使用时会自动刷新）'
+  if (remainingMs <= 0) return msg(locale, 'expiryExpired')
   const minutes = Math.floor(remainingMs / 60_000)
-  if (minutes < 60) return `约 ${minutes} 分钟后可刷新`
+  if (minutes < 60) return msg(locale, 'expiryMinutes', { minutes })
   const hours = Math.floor(minutes / 60)
-  return `约 ${hours} 小时内有效`
+  return msg(locale, 'expiryHours', { hours })
+}
+
+/** Format a short future expiry date like `Dec 19` or `42m`. */
+function formatShortFuture(ms: number, now: number): string {
+  const diff = ms - now
+  if (diff <= 0) return 'now'
+  const mins = Math.ceil(diff / 60_000)
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 48) return `${hours}h ${String(mins % 60).padStart(2, '0')}m`
+  const d = new Date(ms)
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${months[d.getMonth()]} ${d.getDate()}`
 }
 
 /**
  * Render the account list, shared by `/wb-status` and the post-login summary.
  *
- * @param credentials - Accounts to show.
- * @param disabled - Disabled account uids, marking entries excluded from selection.
- * @param now - Current epoch milliseconds.
+ * When a live {@link PoolStateDocument} is supplied, enriches each line with
+ * health, credit balance, pack expiry, active pin, and cooldown countdown.
  */
 export function renderAccounts(
   credentials: readonly WorkBuddyCredential[],
   disabled: ReadonlySet<string> = new Set(),
   now: number = Date.now(),
+  pool?: PoolStateDocument,
+  locale: HostLocale = 'en',
 ): string {
   if (credentials.length === 0) {
-    return '当前没有已登录的账号。执行 /wb-login 开始登录。'
+    return msg(locale, 'noAccounts')
   }
+  const byUid = new Map(pool?.accounts.map((acc) => [acc.uid, acc]) ?? [])
   const lines = credentials.map((credential, index) => {
     const label = displayNameOf(credential)
-    const region = regionEndpoints(credential.region).label
-    const state = disabled.has(credential.uid) ? '（已停用）' : ''
-    return `  ${index + 1}. ${label} · ${region} · ${describeExpiry(credential, now)}${state}`
+    const region = regionEndpoints(credential.region, locale).label
+    const state = disabled.has(credential.uid) ? msg(locale, 'disabledSuffix') : ''
+    const live = byUid.get(credential.uid)
+    if (live === undefined) {
+      return `  ${index + 1}. ${label} · ${region} · ${describeExpiry(credential, now, locale)}${state}`
+    }
+    const tags: string[] = []
+    if (live.isPinned) tags.push('PINNED')
+    if (live.isLastServed) tags.push('ACTIVE')
+    if (live.credits !== undefined) {
+      if (live.credits.unlimited === true) {
+        tags.push('unlimited')
+      } else {
+        const exp = live.credits.soonestExpiryMs !== undefined
+          ? ` (ends ${formatShortFuture(live.credits.soonestExpiryMs, now)})`
+          : ''
+        tags.push(`${live.credits.total} credits${exp}`)
+      }
+    }
+    const activeCd = live.cooldowns.find((cd) => cd.untilMs > now)
+    if (activeCd !== undefined) {
+      tags.push(`${activeCd.kind}/${activeCd.scope} ${formatShortFuture(activeCd.untilMs, now)}`)
+    } else if (live.health !== 'ready') {
+      tags.push(live.health)
+    }
+    const extra = tags.length > 0 ? ` · [${tags.join(' | ')}]` : ''
+    return `  ${index + 1}. ${label} (${credential.uid.slice(0, 8)}) · ${region} · ${describeExpiry(credential, now, locale)}${state}${extra}`
   })
-  return [`已登录 ${credentials.length} 个账号：`, ...lines].join('\n')
+  const header: string[] = [msg(locale, 'accountsHeader', { count: credentials.length })]
+  if (pool !== undefined) {
+    const { summary } = pool
+    const creditSummary = summary.unlimitedAccounts > 0
+      ? `${summary.usableCredits} + ${summary.unlimitedAccounts} unlimited`
+      : `${summary.usableCredits} usable` + (summary.lockedCredits > 0 ? ` (${summary.lockedCredits} locked)` : '')
+    const modeLine = pool.pinnedUid !== undefined
+      ? `mode=pinned (${pool.pinnedUid.slice(0, 8)})`
+      : `mode=${pool.strategy}`
+    const activeLine = pool.lastServed !== undefined
+      ? ` · last=${pool.lastServed.label} (${pool.lastServed.modelId})`
+      : ''
+    header.push(`Pool: ${summary.readyAccounts}/${summary.totalAccounts} ready · ${creditSummary} · ${modeLine}${activeLine}`)
+  }
+  return [...header, ...lines].join('\n')
 }
 
 /** Dependencies the commands need from the plugin instance. */
 export interface CommandDeps {
-  /**
-   * Complete a sign-in: persist the credential and refresh model catalogs.
-   *
-   * Injected because persisting is the plugin's business (it owns the stores
-   * and the catalogs), while *driving* the OAuth exchange is this module's.
-   */
   complete: (state: string) => Promise<{ uid: string; label: string }>
-  /**
-   * Remove an account and every trace of it this plugin keeps.
-   *
-   * Injected rather than called directly so this module does not have to know
-   * which stores are uid-keyed; `account-purge.ts` owns that list. The probe
-   * stores in particular live with the region runtimes, which this layer never
-   * sees.
-   */
   remove: (uid: string) => Promise<void>
-  /** Ask the user something, or `undefined` when no UI service is available. */
   userQuestions: UserQuestionsService | undefined
-  /** Plugin logging surface. */
   warn: (message: string, error?: unknown) => void
+  /** Host locale (`'en'` default, `'zh'` for Chinese). */
+  locale?: () => HostLocale
+  /** Default login region when `/wb-login` is invoked with no region arg. */
+  defaultRegion?: () => WorkBuddyRegion
+  /** Start background auto-polling for a pending login state (non-blocking). */
+  startBackgroundPoll?: (state: string) => void
+  /** Read live pool telemetry snapshot. */
+  getPoolState?: () => PoolStateDocument | undefined
+  /** Change routing strategy. */
+  setStrategy?: (strategy: RoutingStrategy) => Promise<void>
+  /** Pin an account or clear pin (`null`). */
+  setPinnedAccount?: (uid: string | null) => Promise<void>
+  /** Clear cooldowns for one uid or all (`undefined`). */
+  clearCooldown?: (uid?: string) => Promise<void>
+  /** Force a live credit refresh across all accounts. */
+  refreshAllCredits?: () => Promise<PoolStateDocument | undefined>
 }
 
-/**
- * Prompt for the authorization link and wait for the user's confirmation.
- *
- * @returns `true` when the user says they finished; `false` when they dismissed
- *   it. Throws only on a real failure.
- */
 async function confirmAuthorization(
   url: string,
   region: WorkBuddyRegion,
   agent: unknown,
   deps: CommandDeps,
+  locale: HostLocale,
 ): Promise<{ confirmed: boolean; fallbackText?: string }> {
+  const regionLabel = regionEndpoints(region, locale).label
   const service = deps.userQuestions
   if (service === undefined) {
-    // No UI to ask through: hand back instructions instead of failing.
     return {
       confirmed: false,
       fallbackText: [
-        `请在浏览器中打开以下链接完成${regionEndpoints(region).label}授权：`,
+        msg(locale, 'fallbackOpenLink', { region: regionLabel }),
         '',
         `  ${url}`,
         '',
-        '授权完成后，重新执行 /wb-login 以完成登录（授权链接每次都会重新生成）。',
+        msg(locale, 'fallbackRerun'),
       ].join('\n'),
     }
   }
 
+  const confirmLabel = msg(locale, 'confirmLabel')
   try {
     const answer = await service.ask({
       questions: [
         {
           id: 'workbuddy-authorize',
-          question: '请在浏览器中打开链接完成授权，完成后选择下方选项：',
-          header: '账号授权',
-          detail:
-            `${url}\n\n` +
-            `（${regionEndpoints(region).label} · 链接由上游签发，仅用于本次登录）`,
-          options: [{ label: CONFIRM_LABEL, description: '上游确认后凭证会自动保存并刷新模型列表' }],
+          question: msg(locale, 'confirmQuestion'),
+          header: msg(locale, 'confirmHeader'),
+          detail: `${url}\n\n(${msg(locale, 'confirmDetailSuffix', { region: regionLabel })})`,
+          options: [{ label: confirmLabel, description: msg(locale, 'confirmDesc') }],
         },
       ],
       agent,
     })
-    return { confirmed: answer.answers[0]?.selected[0] === CONFIRM_LABEL }
+    const selected = answer.answers[0]?.selected[0]
+    return { confirmed: selected === confirmLabel || selected === '已完成授权，继续' || selected === 'Authorized, continue' }
   } catch (error: unknown) {
-    // A sub-agent or an aborted prompt reaches here. Degrade to the text
-    // fallback rather than reporting the sign-in as broken.
-    deps.warn('无法弹出授权确认框，改用文本提示', error)
+    deps.warn('Could not open interactive authorization dialog; falling back to text prompt', error)
     return {
       confirmed: false,
       fallbackText: [
-        '无法弹出确认框（当前上下文没有可用的交互界面）。',
+        msg(locale, 'fallbackNoUi'),
         '',
-        `请在浏览器中打开：${url}`,
+        msg(locale, 'fallbackOpenShort', { url }),
         '',
-        '授权完成后重新执行 /wb-login。',
+        msg(locale, 'fallbackRerunShort'),
       ].join('\n'),
     }
   }
@@ -233,233 +280,415 @@ export function registerCommands(
 ): Array<() => void> {
   const disposers: Array<() => void> = []
   const commands = ctx.commands
+  const getLocale = (): HostLocale => deps.locale?.() ?? 'en'
+  const initLocale = getLocale()
 
-  /** `/wb-login [cn|global]` — begin and complete a sign-in. */
-  disposers.push(
-    commands.register({
-      name: 'wb-login',
-      description: '登录 WorkBuddy 账号（不依赖桌面 App）',
-      input: { hint: '[cn | global]' },
-      handler: async ({ rawInput, agent, signal }): Promise<CommandResult> => {
-        const trimmed = rawInput.trim()
-        const region = parseRegionInput(trimmed)
-        // An unrecognized argument is an error rather than a silent fallback:
-        // quietly signing in to the wrong region would look like success.
-        if (trimmed !== '' && region === undefined) {
+  const registerSafe = (
+    spec: Parameters<typeof commands.register>[0],
+  ): void => {
+    try {
+      disposers.push(commands.register(spec))
+    } catch (error: unknown) {
+      if (spec.name.startsWith('wb-')) {
+        const fallbackName = `wbp-${spec.name.slice(3)}`
+        try {
+          disposers.push(commands.register({ ...spec, name: fallbackName }))
+          deps.warn(`Command /${spec.name} is already registered by another plugin; registered /${fallbackName} instead`)
+          return
+        } catch {
+          // Fall through and warn below.
+        }
+      }
+      deps.warn(`Failed to register command /${spec.name}`, error)
+    }
+  }
+
+  /** `/wb-login [global|cn] [count]` — begin and complete one or batch sign-ins. */
+  registerSafe({
+    name: 'wb-login',
+    description: msg(initLocale, 'cmdLoginDesc'),
+    input: { hint: '[global | cn] [1-5]' },
+    handler: async ({ rawInput, agent, signal }): Promise<CommandResult> => {
+      const locale = getLocale()
+      const tokens = rawInput.trim().split(/\s+/).filter(Boolean)
+      let regionArg: WorkBuddyRegion | undefined
+      let count = 1
+
+      for (const token of tokens) {
+        if (/^\d+$/.test(token)) {
+          const parsedCount = Number(token)
+          if (parsedCount < 1 || parsedCount > 5) {
+            return {
+              kind: 'error',
+              text: msg(locale, 'loginBatchRangeErr', { raw: token }),
+            }
+          }
+          count = parsedCount
+          continue
+        }
+        const parsedRegion = parseRegionInput(token)
+        if (parsedRegion === undefined) {
           return {
             kind: 'error',
-            text: `无法识别参数「${trimmed}」。用法：/wb-login [cn | global]（不带参数默认国内版）`,
+            text: msg(locale, 'loginInvalidArg', { raw: rawInput.trim() }),
           }
         }
-        const target = region ?? 'cn'
+        regionArg = parsedRegion
+      }
 
-        let url: string
-        let state: string
+      const target: WorkBuddyRegion = regionArg ?? deps.defaultRegion?.() ?? 'global'
+      const targetInfo = regionEndpoints(target, locale)
+
+      if (count > 1) {
+        const issued: Array<{ url: string; state: string }> = []
         try {
-          const request = await logins.begin(target)
-          url = request.url
-          state = request.state
+          for (let i = 0; i < count; i += 1) {
+            const req = await logins.begin(target)
+            issued.push({ url: req.url, state: req.state })
+            deps.startBackgroundPoll?.(req.state)
+          }
         } catch (error: unknown) {
           return {
             kind: 'error',
-            text:
-              `无法向上游申请授权链接：${error instanceof Error ? error.message : String(error)}\n` +
-              `（该步骤需要访问 ${regionEndpoints(target).base}）`,
+            text: [
+              msg(locale, 'loginBeginErr', { reason: error instanceof Error ? error.message : String(error) }),
+              msg(locale, 'loginBeginHost', { base: targetInfo.base }),
+            ].join('\n'),
           }
         }
+        const linkLines = issued.map((item, i) => `  ${i + 1}. ${item.url}`)
+        return {
+          kind: 'success',
+          text: [
+            msg(locale, 'loginBatchHeader', { count: issued.length, region: targetInfo.label }),
+            '',
+            ...linkLines,
+            '',
+            msg(locale, 'loginBatchFooter'),
+          ].join('\n'),
+        }
+      }
 
-        const confirm = await confirmAuthorization(url, target, agent, deps)
-        if (confirm.fallbackText !== undefined) {
-          return { kind: 'error', text: confirm.fallbackText }
-        }
-        if (!confirm.confirmed) {
-          return { kind: 'success', text: '已取消授权，未写入任何凭据。' }
-        }
-
-        // The upstream may not have registered the authorization the instant the
-        // user clicks, so poll with backoff rather than failing on the first try.
-        let lastError: unknown
-        for (let attempt = 1; attempt <= POLL_ATTEMPTS; attempt += 1) {
-          try {
-            const result = await deps.complete(state)
-            const accounts = await listCredentials()
-            const disabled = await disabledUids()
-            return {
-              kind: 'success',
-              text: [
-                `登录成功：${result.label}`,
-                '',
-                renderAccounts(accounts, disabled),
-                '',
-                '模型列表已刷新，可在模型选择器中选择 WorkBuddy 模型。',
-              ].join('\n'),
-            }
-          } catch (error: unknown) {
-            lastError = error
-            // Only a pending authorization is worth retrying; anything else is
-            // a real failure and polling would just delay the report.
-            if (!(error instanceof LoginPendingError)) break
-            if (attempt < POLL_ATTEMPTS) {
-              try {
-                await sleep(POLL_INTERVAL_MS, signal)
-              } catch {
-                return { kind: 'error', text: '登录已取消。' }
-              }
-            }
-          }
-        }
-
-        if (lastError instanceof LoginPendingError) {
-          return {
-            kind: 'error',
-            text:
-              `等待授权超时（约 ${Math.round((POLL_INTERVAL_MS * POLL_ATTEMPTS) / 1000)} 秒内上游始终未确认）。\n` +
-              '请确认浏览器中已完成授权并看到成功提示，然后重新执行 /wb-login（链接每次重新生成）。',
-          }
-        }
-        if (lastError instanceof LoginExpiredError) {
-          return { kind: 'error', text: `${lastError.message}请重新执行 /wb-login。` }
-        }
+      let url: string
+      let state: string
+      try {
+        const request = await logins.begin(target)
+        url = request.url
+        state = request.state
+      } catch (error: unknown) {
         return {
           kind: 'error',
-          text: `登录失败：${lastError instanceof Error ? lastError.message : String(lastError)}`,
-        }
-      },
-    }),
-  )
-
-  /** `/wb-status` — accounts and plugin state. */
-  disposers.push(
-    commands.register({
-      name: 'wb-status',
-      description: '查看已登录的 WorkBuddy 账号与插件状态',
-      handler: async (): Promise<CommandResult> => {
-        const credentials = await listCredentials()
-        const disabled = await disabledUids()
-        return {
-          kind: 'success',
           text: [
-            `dsh-workbuddy-oauth v${PLUGIN_VERSION}`,
-            '',
-            renderAccounts(credentials, disabled),
+            msg(locale, 'loginBeginErr', { reason: error instanceof Error ? error.message : String(error) }),
+            msg(locale, 'loginBeginHost', { base: targetInfo.base }),
           ].join('\n'),
         }
-      },
-    }),
-  )
+      }
+
+      const confirm = await confirmAuthorization(url, target, agent, deps, locale)
+      if (confirm.fallbackText !== undefined) {
+        deps.startBackgroundPoll?.(state)
+        return { kind: 'error', text: confirm.fallbackText }
+      }
+      if (!confirm.confirmed) {
+        return { kind: 'success', text: msg(locale, 'cancelled') }
+      }
+
+      let lastError: unknown
+      for (let attempt = 1; attempt <= POLL_ATTEMPTS; attempt += 1) {
+        try {
+          const result = await deps.complete(state)
+          const accounts = await listCredentials()
+          const disabled = await disabledUids()
+          return {
+            kind: 'success',
+            text: [
+              msg(locale, 'loginSucceeded', { label: result.label }),
+              '',
+              renderAccounts(accounts, disabled, Date.now(), deps.getPoolState?.(), locale),
+              '',
+              msg(locale, 'loginModelsReady'),
+            ].join('\n'),
+          }
+        } catch (error: unknown) {
+          lastError = error
+          if (!(error instanceof LoginPendingError)) break
+          if (attempt < POLL_ATTEMPTS) {
+            try {
+              await sleep(POLL_INTERVAL_MS, signal)
+            } catch {
+              return { kind: 'error', text: msg(locale, 'cancelled') }
+            }
+          }
+        }
+      }
+
+      if (lastError instanceof LoginPendingError) {
+        return {
+          kind: 'error',
+          text: [
+            msg(locale, 'loginTimeout', { seconds: Math.round((POLL_INTERVAL_MS * POLL_ATTEMPTS) / 1000) }),
+            msg(locale, 'loginTimeoutHint'),
+          ].join('\n'),
+        }
+      }
+      if (lastError instanceof LoginExpiredError) {
+        return { kind: 'error', text: msg(locale, 'loginExpiredHint', { message: lastError.message }) }
+      }
+      return {
+        kind: 'error',
+        text: msg(locale, 'loginFailed', { reason: lastError instanceof Error ? lastError.message : String(lastError) }),
+      }
+    },
+  })
+
+  /** `/wb-status` — accounts, credits, strategy, and live pool state. */
+  registerSafe({
+    name: 'wb-status',
+    description: msg(initLocale, 'cmdStatusDesc'),
+    handler: async (): Promise<CommandResult> => {
+      const locale = getLocale()
+      const credentials = await listCredentials()
+      const disabled = await disabledUids()
+      return {
+        kind: 'success',
+        text: [
+          `${PLUGIN_PACKAGE_NAME} v${PLUGIN_VERSION}`,
+          '',
+          renderAccounts(credentials, disabled, Date.now(), deps.getPoolState?.(), locale),
+        ].join('\n'),
+      }
+    },
+  })
 
   /** `/wb-logout [uid]` — remove a stored credential. */
-  disposers.push(
-    commands.register({
-      name: 'wb-logout',
-      description: '退出登录（仅删除本插件保存的凭据，不影响上游账号）',
-      input: { hint: '[uid 前缀]' },
-      handler: async ({ rawInput }): Promise<CommandResult> => {
+  registerSafe({
+    name: 'wb-logout',
+    description: msg(initLocale, 'cmdLogoutDesc'),
+    input: { hint: '[uid prefix]' },
+    handler: async ({ rawInput }): Promise<CommandResult> => {
+      const locale = getLocale()
+      const credentials = await listCredentials()
+      if (credentials.length === 0) {
+        return { kind: 'success', text: msg(locale, 'noAccounts') }
+      }
+
+      const selector = rawInput.trim()
+      const target = selector === ''
+        ? (credentials.length === 1 ? credentials[0] : undefined)
+        : credentials.find((credential) => credential.uid.startsWith(selector))
+
+      if (target === undefined) {
+        return {
+          kind: 'error',
+          text: [
+            selector === ''
+              ? msg(locale, 'logoutNeedSelector')
+              : msg(locale, 'noMatchingAccount', { selector }),
+            '',
+            renderAccounts(credentials, await disabledUids(), Date.now(), deps.getPoolState?.(), locale),
+            '',
+            msg(locale, 'logoutUsage'),
+          ].join('\n'),
+        }
+      }
+
+      const label = displayNameOf(target)
+      await deps.remove(target.uid)
+      const remaining = await listCredentials()
+      return {
+        kind: 'success',
+        text: [
+          msg(locale, 'logoutDone', { label }),
+          '',
+          remaining.length === 0
+            ? msg(locale, 'logoutNoRemaining')
+            : renderAccounts(remaining, await disabledUids(), Date.now(), deps.getPoolState?.(), locale),
+        ].join('\n'),
+      }
+    },
+  })
+
+  /** `/wb-account [enable|disable] [uid prefix]` — list and toggle accounts. */
+  registerSafe({
+    name: 'wb-account',
+    description: msg(initLocale, 'cmdAccountDesc'),
+    input: { hint: '[enable | disable] [uid prefix]' },
+    handler: async ({ rawInput }): Promise<CommandResult> => {
+      const locale = getLocale()
+      const [verb, selectorRaw] = rawInput.trim().split(/\s+/) as [string, string | undefined]
+      const selector = selectorRaw?.trim() ?? ''
+
+      if (verb === undefined || verb === '') {
         const credentials = await listCredentials()
-        if (credentials.length === 0) {
-          return { kind: 'success', text: '当前没有已登录的账号。' }
+        const disabled = await disabledUids()
+        return { kind: 'success', text: renderAccounts(credentials, disabled, Date.now(), deps.getPoolState?.(), locale) }
+      }
+
+      if (verb !== 'enable' && verb !== 'disable') {
+        return {
+          kind: 'error',
+          text: msg(locale, 'accountInvalidVerb', { verb }),
         }
+      }
 
-        const selector = rawInput.trim()
-        const target = selector === ''
-          ? (credentials.length === 1 ? credentials[0] : undefined)
-          : credentials.find((credential) => credential.uid.startsWith(selector))
+      const credentials = await listCredentials()
+      if (credentials.length === 0) {
+        return { kind: 'success', text: msg(locale, 'noAccounts') }
+      }
 
-        if (target === undefined) {
-          return {
-            kind: 'error',
-            text: [
-              selector === ''
-                ? '存在多个账号，请指定要退出的 uid 前缀：'
-                : `没有匹配「${selector}」的账号。`,
-              '',
-              renderAccounts(credentials, await disabledUids()),
-              '',
-              '用法：/wb-logout <uid 前缀>',
-            ].join('\n'),
-          }
+      const target = selector === ''
+        ? (credentials.length === 1 ? credentials[0] : undefined)
+        : credentials.find((credential) => credential.uid.startsWith(selector))
+
+      if (target === undefined) {
+        return {
+          kind: 'error',
+          text: [
+            selector === ''
+              ? msg(locale, 'accountNeedSelector')
+              : msg(locale, 'noMatchingAccount', { selector }),
+            '',
+            renderAccounts(credentials, await disabledUids(), Date.now(), deps.getPoolState?.(), locale),
+            '',
+            msg(locale, 'accountUsage'),
+          ].join('\n'),
         }
+      }
 
-        const label = displayNameOf(target)
-        await deps.remove(target.uid)
-        const remaining = await listCredentials()
+      const disabled = await setAccountDisabled(target.uid, verb === 'disable')
+      const label = displayNameOf(target)
+      return {
+        kind: 'success',
+        text: [
+          msg(locale, verb === 'disable' ? 'accountDisabled' : 'accountEnabled', { label }),
+          '',
+          renderAccounts(credentials, disabled, Date.now(), deps.getPoolState?.(), locale),
+        ].join('\n'),
+      }
+    },
+  })
+
+  /** `/wb-mode [strategy]` — view or change pool scheduling strategy. */
+  registerSafe({
+    name: 'wb-mode',
+    description: msg(initLocale, 'cmdModeDesc'),
+    input: { hint: '[expire-first | sequential | most-credits | round-robin]' },
+    handler: async ({ rawInput }): Promise<CommandResult> => {
+      const locale = getLocale()
+      const arg = rawInput.trim().toLowerCase()
+      const list = ALL_ROUTING_STRATEGIES.join(' | ')
+      if (arg === '') {
+        const state = deps.getPoolState?.()
+        const current = state?.strategy ?? 'expire-first'
         return {
           kind: 'success',
           text: [
-            `已退出：${label}`,
-            '',
-            remaining.length === 0
-              ? '已无登录账号，模型分组将在下次刷新后消失。'
-              : renderAccounts(remaining, await disabledUids()),
+            msg(locale, 'modeCurrent', { strategy: current }),
+            msg(locale, 'modeOptions', { list }),
+            msg(locale, 'modeUsage'),
           ].join('\n'),
         }
-      },
-    }),
-  )
+      }
+      if (!isRoutingStrategy(arg)) {
+        return { kind: 'error', text: msg(locale, 'modeUnknown', { raw: arg, list }) }
+      }
+      if (deps.setStrategy === undefined) {
+        return { kind: 'error', text: msg(locale, 'modeUnsupported') }
+      }
+      await deps.setStrategy(arg)
+      return { kind: 'success', text: msg(locale, 'modeUpdated', { strategy: arg }) }
+    },
+  })
 
-  /** `/wb-account [enable|disable] [uid 前缀]` — list and toggle accounts. */
-  disposers.push(
-    commands.register({
-      name: 'wb-account',
-      description: '管理 WorkBuddy 账号（列出 / 启用 / 停用）',
-      input: { hint: '[enable | disable] [uid 前缀]' },
-      handler: async ({ rawInput }): Promise<CommandResult> => {
-        const [verb, selectorRaw] = rawInput.trim().split(/\s+/) as [string, string | undefined]
-        const selector = selectorRaw?.trim() ?? ''
-
-        if (verb === undefined || verb === '') {
-          // Listing: show every stored account with its enabled/disabled state.
-          const credentials = await listCredentials()
-          const disabled = await disabledUids()
-          return { kind: 'success', text: renderAccounts(credentials, disabled) }
-        }
-
-        if (verb !== 'enable' && verb !== 'disable') {
-          return {
-            kind: 'error',
-            text: `无法识别动作「${verb}」。用法：/wb-account [enable | disable] <uid 前缀>（不带动作则列出全部账号）`,
-          }
-        }
-
-        const credentials = await listCredentials()
-        if (credentials.length === 0) {
-          return { kind: 'success', text: '当前没有已登录的账号。执行 /wb-login 开始登录。' }
-        }
-
-        // No selector with several accounts is ambiguous: refuse rather than
-        // toggle the wrong one. A single account may omit the selector.
-        const target = selector === ''
-          ? (credentials.length === 1 ? credentials[0] : undefined)
-          : credentials.find((credential) => credential.uid.startsWith(selector))
-
-        if (target === undefined) {
-          return {
-            kind: 'error',
-            text: [
-              selector === ''
-                ? '存在多个账号，请指定要操作的 uid 前缀：'
-                : `没有匹配「${selector}」的账号。`,
-              '',
-              renderAccounts(credentials, await disabledUids()),
-              '',
-              '用法：/wb-account <enable | disable> <uid 前缀>',
-            ].join('\n'),
-          }
-        }
-
-        const disabled = await setAccountDisabled(target.uid, verb === 'disable')
-        const label = displayNameOf(target)
+  /** `/wb-use [uid prefix | auto]` — pin an active account or return to Auto Pool. */
+  registerSafe({
+    name: 'wb-use',
+    description: msg(initLocale, 'cmdUseDesc'),
+    input: { hint: '[uid prefix | auto]' },
+    handler: async ({ rawInput }): Promise<CommandResult> => {
+      const locale = getLocale()
+      const selector = rawInput.trim()
+      if (selector === '') {
+        const pinned = deps.getPoolState?.()?.pinnedUid
         return {
           kind: 'success',
-          text: [
-            `${verb === 'disable' ? '已停用' : '已启用'}：${label}`,
-            '',
-            renderAccounts(credentials, disabled),
-          ].join('\n'),
+          text: pinned === undefined
+            ? msg(locale, 'useAutoStatus')
+            : msg(locale, 'usePinnedStatus', { uid: pinned.slice(0, 8) }),
         }
-      },
-    }),
-  )
+      }
+      if (deps.setPinnedAccount === undefined) {
+        return { kind: 'error', text: msg(locale, 'useUnsupported') }
+      }
+      if (selector.toLowerCase() === 'auto' || selector.toLowerCase() === 'clear') {
+        await deps.setPinnedAccount(null)
+        return { kind: 'success', text: msg(locale, 'useAutoDone') }
+      }
+      const credentials = await listCredentials()
+      const target = credentials.find(
+        (c) => c.uid.startsWith(selector) || displayNameOf(c).toLowerCase().includes(selector.toLowerCase()),
+      )
+      if (target === undefined) {
+        return {
+          kind: 'error',
+          text: `${msg(locale, 'noMatchingAccount', { selector })}\n\n${renderAccounts(credentials, await disabledUids(), Date.now(), deps.getPoolState?.(), locale)}`,
+        }
+      }
+      await deps.setPinnedAccount(target.uid)
+      return {
+        kind: 'success',
+        text: msg(locale, 'usePinnedDone', { label: displayNameOf(target), uid: target.uid.slice(0, 8) }),
+      }
+    },
+  })
+
+  /** `/wb-unpark [uid prefix | all]` — clear scoped cooldowns immediately. */
+  registerSafe({
+    name: 'wb-unpark',
+    description: msg(initLocale, 'cmdUnparkDesc'),
+    input: { hint: '[uid prefix | all]' },
+    handler: async ({ rawInput }): Promise<CommandResult> => {
+      const locale = getLocale()
+      if (deps.clearCooldown === undefined) {
+        return { kind: 'error', text: msg(locale, 'unparkUnsupported') }
+      }
+      const selector = rawInput.trim()
+      if (selector === '' || selector.toLowerCase() === 'all') {
+        await deps.clearCooldown(undefined)
+        return { kind: 'success', text: msg(locale, 'unparkAllDone') }
+      }
+      const credentials = await listCredentials()
+      const target = credentials.find((c) => c.uid.startsWith(selector))
+      if (target === undefined) {
+        return { kind: 'error', text: msg(locale, 'noMatchingAccount', { selector }) }
+      }
+      await deps.clearCooldown(target.uid)
+      return {
+        kind: 'success',
+        text: msg(locale, 'unparkOneDone', { label: displayNameOf(target), uid: target.uid.slice(0, 8) }),
+      }
+    },
+  })
+
+  /** `/wb-credits` — live refresh all credit balances and pack expiries. */
+  registerSafe({
+    name: 'wb-credits',
+    description: msg(initLocale, 'cmdCreditsDesc'),
+    handler: async (): Promise<CommandResult> => {
+      const locale = getLocale()
+      if (deps.refreshAllCredits === undefined) {
+        return { kind: 'error', text: msg(locale, 'creditsUnsupported') }
+      }
+      const pool = await deps.refreshAllCredits()
+      const credentials = await listCredentials()
+      const disabled = await disabledUids()
+      return {
+        kind: 'success',
+        text: renderAccounts(credentials, disabled, Date.now(), pool, locale),
+      }
+    },
+  })
 
   return disposers
 }
