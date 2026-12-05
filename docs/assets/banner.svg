@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="DSH WorkBuddy Pro: Smart multi-account WorkBuddy and CodeBuddy provider for DeepSeek Harness and DSH-Go.">
+  <rect width="1280" height="360" rx="10" fill="#0B0E14"/>
+  <rect x="0" y="0" width="1280" height="8" fill="#10B981"/>
+  <text x="64" y="106" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="44" font-weight="700" fill="#F1F5F9">DSH WorkBuddy Pro</text>
+  <text x="64" y="156" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#94A3B8">Smart multi-account WorkBuddy and CodeBuddy provider for</text>
+  <text x="64" y="188" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#10B981">DeepSeek Harness and DSH-Go.</text>
+  
+  <g transform="translate(64, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#151B26"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#F1F5F9">4 Routing Modes</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#94A3B8">Expire-first, seq, credits, RR</text>
+  </g>
+  <g transform="translate(358, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#151B26"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#F1F5F9">Scoped Cooldowns</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#94A3B8">Isolates free vs paid pools</text>
+  </g>
+  <g transform="translate(652, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#151B26"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#F1F5F9">376 Unit Tests</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#94A3B8">EN/ZH UI and DSH-Go console</text>
+  </g>
+  <g transform="translate(1000, 76) scale(0.82)">
+    
+        <rect x="0" y="0" width="256" height="256" rx="12" fill="#151B26"/>
+        <rect x="44" y="48" width="74" height="74" rx="8" fill="#10B981"/>
+        <rect x="138" y="48" width="74" height="74" rx="8" fill="#F59E0B"/>
+        <rect x="44" y="138" width="74" height="70" rx="8" fill="#F1F5F9" fill-opacity="0.22"/>
+        <rect x="138" y="138" width="74" height="70" rx="8" fill="#10B981" fill-opacity="0.55"/>
+  </g>
+</svg>

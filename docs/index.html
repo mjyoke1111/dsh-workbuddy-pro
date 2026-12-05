@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH WorkBuddy Pro | Multi-Account Provider for DeepSeek Harness</title>
+  <meta name="description" content="Smart multi-account WorkBuddy and CodeBuddy provider for DeepSeek Harness and DSH-Go with credit expiry routing, scoped cooldowns, live telemetry, and native mobile console.">
+  <meta property="og:title" content="DSH WorkBuddy Pro">
+  <meta property="og:description" content="Smart multi-account WorkBuddy and CodeBuddy provider for DeepSeek Harness and DSH-Go.">
+  <meta property="og:image" content="https://mjyoke1111.github.io/dsh-workbuddy-pro/assets/banner.png">
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+  <style>
+    :root {
+      --bg: #0B0E14;
+      --surface: #151B26;
+      --surface-alt: #1E2736;
+      --ink: #F1F5F9;
+      --muted: #94A3B8;
+      --accent: #10B981;
+      --accent2: #F59E0B;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Noto Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-weight: 400;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    .stripe { height: 6px; background: var(--accent); width: 100%; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 24px 72px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 48px; }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
+    .brand img { width: 40px; height: 40px; border-radius: 6px; }
+    .brand strong { font-size: 20px; font-weight: 700; }
+    .nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .btn, .lang-btn {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 4px;
+      border: 0;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: var(--bg); }
+    .hero { margin-bottom: 48px; }
+    .hero h1 { font-size: 40px; line-height: 1.15; margin: 0 0 16px; font-weight: 700; }
+    .hero p { font-size: 20px; color: var(--muted); max-width: 760px; margin: 0 0 28px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .section { margin-top: 48px; }
+    .section h2 { font-size: 24px; font-weight: 700; margin: 0 0 16px; }
+    .panel { background: var(--surface); border-radius: 8px; padding: 24px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tab {
+      background: var(--bg);
+      color: var(--muted);
+      border: 0;
+      border-radius: 4px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab.active { background: var(--accent); color: var(--bg); }
+    .cmd-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--bg);
+      border-radius: 6px;
+      padding: 16px;
+      overflow-x: auto;
+    }
+    .cmd-text { font-size: 15px; font-weight: 400; color: var(--ink); word-break: break-all; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+    .card { background: var(--surface); border-radius: 8px; padding: 24px; }
+    .card h3 { margin: 0 0 10px; font-size: 20px; font-weight: 700; color: var(--accent); }
+    .card.amber h3 { color: var(--accent2); }
+    .card p { margin: 0; font-size: 15px; color: var(--muted); }
+    .poster-wrap { margin-top: 32px; }
+    .poster-wrap img { width: 100%; border-radius: 8px; display: block; }
+    .footer { margin-top: 56px; font-size: 14px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .footer a { color: var(--accent); text-decoration: none; font-weight: 700; }
+    .copy-msg { margin-top: 12px; font-size: 14px; font-weight: 700; color: var(--accent); min-height: 22px; }
+  </style>
+</head>
+<body>
+  <div class="stripe"></div>
+  <div class="wrap">
+    <header class="topbar">
+      <a class="brand" href="https://github.com/mjyoke1111/dsh-workbuddy-pro">
+        <img src="./assets/logo.svg" alt="DSH WorkBuddy Pro logo">
+        <strong>DSH WorkBuddy Pro</strong>
+      </a>
+      <div class="nav">
+        <button class="lang-btn" id="langToggle" type="button">中文</button>
+        <a class="btn" href="https://github.com/mjyoke1111/dsh-workbuddy-pro">GitHub</a>
+        <a class="btn btn-primary" href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest" data-i18n="releases">Releases</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1 data-i18n="heroTitle">Credit-aware multi-account routing for WorkBuddy and CodeBuddy in DSH.</h1>
+      <p data-i18n="heroSub">Pure OAuth device-code login for Global and China accounts with expiry-first routing, scoped cooldowns, live telemetry, and a native DSH-Go console.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#install" data-i18n="installNow">Install Now</a>
+        <a class="btn" href="https://github.com/mjyoke1111/dsh-workbuddy-pro#readme" data-i18n="readDocs">Read Documentation</a>
+        <a class="btn" href="./market.json" data-i18n="marketJson">Market Index JSON</a>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <h2 data-i18n="installHeading">Install in One Step</h2>
+      <div class="panel">
+        <div class="tabs">
+          <button class="tab active" data-tab="market" type="button" data-i18n="tabMarket">DSH Market URL</button>
+          <button class="tab" data-tab="web" type="button" data-i18n="tabWeb">Web / Desktop / DSH-Go</button>
+          <button class="tab" data-tab="cli" type="button" data-i18n="tabCli">Headless CLI</button>
+        </div>
+        <div class="cmd-box">
+          <span class="cmd-text" id="cmdText">https://mjyoke1111.github.io/dsh-workbuddy-pro/market.json</span>
+          <button class="btn btn-primary" id="copyBtn" type="button" data-i18n="copy">Copy</button>
+        </div>
+        <div class="copy-msg" id="copyMsg" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 data-i18n="capHeading">Core Capabilities</h2>
+      <div class="grid">
+        <div class="card">
+          <h3 data-i18n="c1Title">Expiry-First Routing</h3>
+          <p data-i18n="c1Body">Drains short-lived promo credit packs before long-term balances, with sequential, most-credits, round-robin, and manual pin modes.</p>
+        </div>
+        <div class="card amber">
+          <h3 data-i18n="c2Title">Scoped Cooldown Isolation</h3>
+          <p data-i18n="c2Body">Separates account, paid, and model cooldowns so zero-credit accounts keep serving free x0.00 models while funded accounts handle paid requests.</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="c3Title">Zero Re-Login Migration</h3>
+          <p data-i18n="c3Body">Shares the existing DSH WorkBuddy OAuth credential directory with additive Pro config files so every signed-in account works immediately.</p>
+        </div>
+      </div>
+      <div class="poster-wrap">
+        <img src="./assets/poster.png" alt="DSH WorkBuddy Pro architecture overview">
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>MIT License · v0.2.2 · Built for DeepSeek Harness and DSH-Go</span>
+      <span><a href="https://github.com/mjyoke1111/dsh-workbuddy-pro">Repository</a> · <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/blob/main/CHANGELOG.md">Changelog</a></span>
+    </footer>
+  </div>
+  <script>
+    const COMMANDS = {
+      market: 'https://mjyoke1111.github.io/dsh-workbuddy-pro/market.json',
+      web: 'dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro',
+      cli: 'dsh plugin add github:mjyoke1111/dsh-workbuddy-pro'
+    };
+    const COPY = {
+      en: {
+        toggle: '中文', releases: 'Releases', heroTitle: 'Credit-aware multi-account routing for WorkBuddy and CodeBuddy in DSH.',
+        heroSub: 'Pure OAuth device-code login for Global and China accounts with expiry-first routing, scoped cooldowns, live telemetry, and a native DSH-Go console.',
+        installNow: 'Install Now', readDocs: 'Read Documentation', marketJson: 'Market Index JSON',
+        installHeading: 'Install in One Step', tabMarket: 'DSH Market URL', tabWeb: 'Web / Desktop / DSH-Go', tabCli: 'Headless CLI',
+        copy: 'Copy', copied: 'Copied to clipboard.', capHeading: 'Core Capabilities',
+        c1Title: 'Expiry-First Routing', c1Body: 'Drains short-lived promo credit packs before long-term balances, with sequential, most-credits, round-robin, and manual pin modes.',
+        c2Title: 'Scoped Cooldown Isolation', c2Body: 'Separates account, paid, and model cooldowns so zero-credit accounts keep serving free x0.00 models while funded accounts handle paid requests.',
+        c3Title: 'Zero Re-Login Migration', c3Body: 'Shares the existing DSH WorkBuddy OAuth credential directory with additive Pro config files so every signed-in account works immediately.'
+      },
+      zh: {
+        toggle: 'English', releases: '发布版本', heroTitle: '面向 DSH 的 WorkBuddy / CodeBuddy 智能多账号模型池插件。',
+        heroSub: '纯 OAuth 设备码登录，支持国际区与中国区账号，内置到期优先路由、分级冷却隔离、实时遥测与 DSH-Go 原生控制面板。',
+        installNow: '立即安装', readDocs: '阅读文档', marketJson: '市场索引 JSON',
+        installHeading: '一键安装', tabMarket: 'DSH 插件市场源', tabWeb: 'Web / 桌面端 / DSH-Go', tabCli: '无头 CLI 模式',
+        copy: '复制', copied: '已复制到剪贴板。', capHeading: '核心能力',
+        c1Title: '到期优先路由', c1Body: '优先消耗临期额度包，同时支持顺序消耗、最高余额、轮询与手动指定账号模式。',
+        c2Title: '分级冷却隔离', c2Body: '将账号级、付费级与模型级冷却分离，零余额账号继续承接免费模型，付费流量仅路由至健康余额账号。',
+        c3Title: '零重登平滑迁移', c3Body: '直接复用现有 WorkBuddy OAuth 凭据目录，已登录账号无需重新授权即可接管。'
+      }
+    };
+    let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    function applyLang() {
+      const dict = COPY[lang];
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.getElementById('langToggle').textContent = dict.toggle;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k]) el.textContent = dict[k];
+      });
+    }
+    document.getElementById('langToggle').addEventListener('click', () => {
+      lang = lang === 'en' ? 'zh' : 'en';
+      applyLang();
+    });
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('cmdText').textContent = COMMANDS[btn.dataset.tab];
+        document.getElementById('copyMsg').textContent = '';
+      });
+    });
+    document.getElementById('copyBtn').addEventListener('click', async () => {
+      const val = document.getElementById('cmdText').textContent;
+      try { await navigator.clipboard.writeText(val); } catch {}
+      document.getElementById('copyMsg').textContent = COPY[lang].copied;
+    });
+    applyLang();
+  </script>
+</body>
+</html>
