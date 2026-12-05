@@ -1,19 +1,36 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="DSH WorkBuddy Pro" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="DSH WorkBuddy Pro logo" width="64" height="64">
+</p>
+
+<p align="center">
+  <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/"><img src="docs/assets/btn-homepage.svg" alt="Live Homepage"></a>
+  <a href="#安装"><img src="docs/assets/btn-install.svg" alt="Quick Install"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="docs/assets/btn-releases.svg" alt="Releases"></a>
+  <a href="CHANGELOG.md"><img src="docs/assets/btn-changelog.svg" alt="Changelog"></a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/">在线主页</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="https://img.shields.io/github/v/release/mjyoke1111/dsh-workbuddy-pro?style=flat-square&color=10b981" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-151b26?style=flat-square" alt="MIT License"></a>
+</p>
+
 # DSH WorkBuddy Pro
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 的智能多账号 WorkBuddy / CodeBuddy 供应商插件，覆盖 Desktop、`dsh web`、无头 CLI 与 DSH-Go 原生移动端面板。
 
-**面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness)（桌面端、`dsh web`、CLI/无头模式与 DSH-Go）的智能多账号 WorkBuddy / CodeBuddy 增强插件。**
-
-不依赖桌面 App，支持 **国际版（`workbuddy.ai`）** 与 **国内版（`codebuddy.cn` / `workbuddy.cn`）** 纯 OAuth 设备码登录，并在此基础上提供**积分与过期时间感知调度、分作用域冷却、实时账号池遥测、批量自动轮询登录、完整中英双语界面**以及可选的 **DSH-Go 原生移动端控制台**。
-
-![license](https://img.shields.io/badge/license-MIT-blue.svg)
-![tests](https://img.shields.io/badge/tests-376%20passing-brightgreen.svg)
-![node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green.svg)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-teal.svg)
-![dsh-go](https://img.shields.io/badge/DSH--Go-View%20v2%20%E5%8E%9F%E7%94%9F%E9%9D%A2%E6%9D%BF-purple.svg)
-![auto-sync](https://img.shields.io/badge/%E4%B8%8A%E6%B8%B8-%E8%87%AA%E5%8A%A8%E5%90%8C%E6%AD%A5-orange.svg)
-
----
+<p align="center">
+  <img src="docs/assets/poster.png" alt="DSH WorkBuddy Pro architecture overview" width="100%">
+</p>
 
 ## 全平台兼容（Desktop / Web / CLI / DSH-Go）
 
@@ -25,8 +42,6 @@
 | **`dsh web`**（浏览器 / 服务器） | 完整支持 | 完整 React 设置卡片、智能路由、后台自动轮询登录、全部斜杠命令 |
 | **`dsh` CLI / 无头环境** | 完整支持 | 零前端依赖纯净运行：智能路由、分作用域冷却、`/wb-*` 命令、实时 `pool-state.json` |
 | **DSH-Go 移动端（`>=1.3.0`）** | 原生增强 | View v2 原生控制台（`WorkBuddy Pro`）、可随时开关的 `WB Pro` 输入栏快捷按钮、原生插件设置页 |
-
----
 
 ## 核心增强对比
 
@@ -45,8 +60,6 @@
 | **上游同步** | 需手动升级 | **每 6 小时自动拉取上游**，全量测试与构建通过后自动发布 Release |
 
 > **关于积分的坦诚说明：** WorkBuddy 积分由上游按账号独立结算，任何插件都无法把两个账号的积分合并到单次请求中。WorkBuddy Pro 通过优先消耗快过期积分包、将免费模型自动分流至零积分账号、隔离受限/空余额账号，并在响应字节流输出前干净切换，最大化整体账号池的可用率。
-
----
 
 ## 安装
 
@@ -76,8 +89,6 @@ dsh plugin --profile web remove dsh-workbuddy-oauth
 dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 ```
 
----
-
 ## 插件配置与「WB Pro」快捷按钮开关
 
 以下选项同时支持 **DSH-Go 插件设置页**（*设置 → 插件 → DSH WorkBuddy Pro → 设置*）、**DSH Web / 桌面端** 以及 `cordis.yml`：
@@ -99,8 +110,6 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 3. **DSH Web / 桌面端设置页（实时生效，无需重启）：** *设置 → WorkBuddy Pro → 在 DSH-Go 输入框上方显示「WB Pro」快捷按钮*
 4. **DSH-Go 单设备界面开关：** *设置 → 插件 → DSH WorkBuddy Pro → 输入框按钮*
 
----
-
 ## 调度策略说明
 
 通过 `/wb-mode <策略>`、Web 设置页或 DSH-Go 面板随时切换：
@@ -111,8 +120,6 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 - **`round-robin`**：在所有有余额账号间均匀轮询，适合多子代理高并发场景。
 - **手动锁定（`/wb-use <uid 前缀>`）**：锁定指定活跃账号；若该号触发冷却仍会自动容灾切换。
 - **免费模型自动分流**：调用 `x0.00` 免费模型时优先分配给 0 积分健康账号，保护有余额账号的限流与风控额度。
-
----
 
 ## 斜杠命令一览
 
@@ -127,8 +134,6 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 | `/wb-account [enable \| disable] [uid 前缀]` | 启用 / 停用账号（保留凭据） |
 | `/wb-logout [uid 前缀]` | 登出并彻底清理该账号本地状态 |
 
----
-
 ## 上游自动同步机制
 
 通过 [`.github/workflows/sync-upstream.yml`](.github/workflows/sync-upstream.yml) 每 6 小时自动检测 [`molly-ovo/dsh-workbuddy-oauth`](https://github.com/molly-ovo/dsh-workbuddy-oauth)：
@@ -136,16 +141,12 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 - 全部通过后自动递增版本号、推送 `main` 并发布 GitHub Release。
 - 若存在源码冲突或测试失败，绝不污染 `main`，自动提 Issue 报告冲突详情。
 
----
-
 ## 安全与隐私
 
 - 本地回环代理仅监听 `127.0.0.1`，严格校验回环 `Host`/`Origin` 与进程级随机控制密钥。
 - 凭据按账号单文件存储（`0600` 权限），采用原子写入与跨进程文件锁。
 - `pool-state.json` 永不写入访问令牌、刷新令牌或对话内容。
 - 基于 UID 的确定性设备指纹（`wb2a` 派生）保证重启前后各账号设备标识独立稳定。
-
----
 
 ## 鸣谢与协议
 
@@ -161,4 +162,4 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 | `workbuddy2api` *（原仓库已下架）* | Sliverkiss | MIT | 原始 WorkBuddy OAuth 设备码授权、刷新流程与设备指纹派生机制 |
 | `workbuddy2api-hub` | ardeyouxipianyi | MIT | 上游 OAuth / 网关兼容性研究 |
 | `workbuddy2api-panel` | Sliverkiss, linguo2625469 | MIT | 多账号管理与积分查询接口约定 |
-| [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) & DSH-Go | DeepSeek AI / DSH 社区 | — | Cordis 宿主运行时、`dsh-llm` 提供商接口与 DSH-Go View v2 原生插件协议 |
+| [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) & DSH-Go | DeepSeek AI / DSH 社区 |  -  | Cordis 宿主运行时、`dsh-llm` 提供商接口与 DSH-Go View v2 原生插件协议 |

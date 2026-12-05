@@ -1,8 +1,8 @@
 {
   "name": "dsh-workbuddy-pro",
   "displayName": "DSH WorkBuddy Pro",
-  "description": "Smart multi-account WorkBuddy / CodeBuddy provider for DeepSeek Harness & DSH-Go — credit & expiry-aware routing, scoped cooldowns, live telemetry, and native mobile console.",
-  "version": "0.2.1",
+  "description": "Smart multi-account WorkBuddy / CodeBuddy provider for DeepSeek Harness and DSH-Go: credit and expiry-aware routing, scoped cooldowns, live telemetry, and native mobile console.",
+  "version": "0.2.2",
   "icon": "./icon.png",
   "private": false,
   "type": "module",
@@ -10,7 +10,7 @@
     "type": "git",
     "url": "https://github.com/mjyoke1111/dsh-workbuddy-pro.git"
   },
-  "homepage": "https://github.com/mjyoke1111/dsh-workbuddy-pro#readme",
+  "homepage": "https://mjyoke1111.github.io/dsh-workbuddy-pro/",
   "bugs": {
     "url": "https://github.com/mjyoke1111/dsh-workbuddy-pro/issues"
   },
@@ -52,7 +52,8 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "license": "MIT",
   "dsh": {
@@ -137,5 +138,6 @@
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3",
     "vitest": "^4.1.8"
-  }
+  },
+  "author": "mjyoke1111"
 }

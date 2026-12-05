@@ -1,19 +1,38 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="DSH WorkBuddy Pro" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="DSH WorkBuddy Pro logo" width="64" height="64">
+</p>
+
+<p align="center">
+  <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/"><img src="docs/assets/btn-homepage.svg" alt="Live Homepage"></a>
+  <a href="#installation"><img src="docs/assets/btn-install.svg" alt="Quick Install"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="docs/assets/btn-releases.svg" alt="Releases"></a>
+  <a href="CHANGELOG.md"><img src="docs/assets/btn-changelog.svg" alt="Changelog"></a>
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/">Interactive Homepage</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="https://img.shields.io/github/v/release/mjyoke1111/dsh-workbuddy-pro?style=flat-square&color=10b981" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-151b26?style=flat-square" alt="MIT License"></a>
+</p>
+
 # DSH WorkBuddy Pro
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**Smart multi-account WorkBuddy / CodeBuddy provider for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): Desktop, `dsh web`, CLI/headless, and DSH-Go.**
 
-**Smart multi-account WorkBuddy / CodeBuddy provider for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) — Desktop, `dsh web`, CLI/headless, and DSH-Go.**
+Pure OAuth device-code login for both **Global (`workbuddy.ai`)** and **China (`codebuddy.cn` / `workbuddy.cn`)** accounts, upgraded with credit and expiry-aware routing, scoped cooldowns, live pool telemetry, batch auto-polling login, English + Simplified Chinese localization, and an optional native **DSH-Go mobile console**.
 
-No desktop app required — pure OAuth device-code login for both **Global (`workbuddy.ai`)** and **China (`codebuddy.cn` / `workbuddy.cn`)** accounts, upgraded with credit & expiry-aware routing, scoped cooldowns, live pool telemetry, batch auto-polling login, full English + Simplified Chinese UI, and an optional native **DSH-Go mobile console**.
-
-![license](https://img.shields.io/badge/license-MIT-blue.svg)
-![tests](https://img.shields.io/badge/tests-376%20passing-brightgreen.svg)
-![node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green.svg)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-teal.svg)
-![dsh-go](https://img.shields.io/badge/DSH--Go-View%20v2%20Native-purple.svg)
-![auto-sync](https://img.shields.io/badge/upstream-auto--synced-orange.svg)
-
----
+<p align="center">
+  <img src="docs/assets/poster.png" alt="DSH WorkBuddy Pro architecture overview" width="100%">
+</p>
 
 ## Works Everywhere DSH Runs
 
@@ -23,10 +42,8 @@ No desktop app required — pure OAuth device-code login for both **Global (`wor
 |---|---|---|
 | **DSH Desktop** (macOS / Windows / Linux) | Full | Smart multi-account pool, Settings card (pool banner, strategy/pin dropdowns, accounts, models, credits), composer reasoning-level probe, slash commands |
 | **`dsh web`** (Browser / Server) | Full | Same full React Settings card, smart pool routing, auto-polling OAuth login, slash commands |
-| **`dsh` CLI / Headless** | Full | Pure host runtime with zero UI dependencies — smart routing, scoped cooldowns, `/wb-*` slash commands, live `pool-state.json` |
+| **`dsh` CLI / Headless** | Full | Pure host runtime with zero UI dependencies  -  smart routing, scoped cooldowns, `/wb-*` slash commands, live `pool-state.json` |
 | **DSH-Go Mobile (`>=1.3.0`)** | Full Native | Native View v2 pool console (`WorkBuddy Pro`), optional toggleable `WB Pro` composer button, native plugin settings form |
-
----
 
 ## Why DSH WorkBuddy Pro?
 
@@ -44,9 +61,7 @@ Built on top of [`molly-ovo/dsh-workbuddy-oauth`](https://github.com/molly-ovo/d
 | **Multilingual (EN + 中文)** | Chinese-only CLI/docs/errors | **Full EN + 中文 support** across Web UI, DSH-Go console, CLI commands, docs, and localized upstream error extraction (`locale: auto \| en \| zh`, English default) |
 | **Upstream freshness** | Manual upgrades | **Auto-sync CI** checks upstream every 6h, runs full tests, rebuilds `lib/`, and publishes verified Releases |
 
-> **Honest note on credits:** WorkBuddy credits are account-bound upstream — no plugin can merge two accounts' credits into one request. WorkBuddy Pro maximizes your pool by draining expiring packs first, steering free models to zero-credit accounts, isolating restricted/empty accounts, and failing over cleanly before any bytes stream.
-
----
+> **Honest note on credits:** WorkBuddy credits are account-bound upstream  -  no plugin can merge two accounts' credits into one request. WorkBuddy Pro maximizes your pool by draining expiring packs first, steering free models to zero-credit accounts, isolating restricted/empty accounts, and failing over cleanly before any bytes stream.
 
 ## Installation
 
@@ -62,7 +77,7 @@ dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 dsh plugin add github:mjyoke1111/dsh-workbuddy-pro
 ```
 
-Prebuilt `lib/` is committed to this repository — no local build step needed.
+Prebuilt `lib/` is committed to this repository  -  no local build step needed.
 
 ### Zero-ReLogin Migration from `dsh-workbuddy-oauth`
 
@@ -85,8 +100,6 @@ dsh plugin --profile web remove dsh-workbuddy-oauth
 dsh plugin --profile web add github:mjyoke1111/dsh-workbuddy-pro
 ```
 
----
-
 ## Configuration
 
 All options work in **DSH-Go Plugin Settings** (*Settings → Plugins → DSH WorkBuddy Pro → Settings*), **DSH Web / Desktop**, and `cordis.yml`:
@@ -101,27 +114,23 @@ All options work in **DSH-Go Plugin Settings** (*Settings → Plugins → DSH Wo
 
 ### Toggling the `WB Pro` Composer Button in DSH-Go
 
-You can turn the `WB Pro` composer button ON or OFF anytime from **any** of these places — even while hidden, the full **WorkBuddy Pro** console stays accessible under **Features** and **Chat Details → Plugins**:
+You can turn the `WB Pro` composer button ON or OFF anytime from **any** of these places  -  even while hidden, the full **WorkBuddy Pro** console stays accessible under **Features** and **Chat Details → Plugins**:
 
 1. **DSH-Go Plugin Settings (all devices):** *Settings → Plugins → DSH WorkBuddy Pro → Settings → `showComposerButton`*
 2. **Inside the WorkBuddy Pro Console (instant, no reload):** toggle *Show "WB Pro" composer button*
 3. **DSH Web / Desktop Settings (instant, no reload):** *Settings → WorkBuddy Pro → Show "WB Pro" quick button in DSH-Go*
 4. **DSH-Go Per-Device Surface Switch:** *Settings → Plugins → DSH WorkBuddy Pro → Composer buttons*
 
----
-
 ## Routing Strategies
 
 Switch anytime via `/wb-mode <strategy>`, the Web/Desktop Settings banner, or the DSH-Go console:
 
-- **`expire-first`** *(default)* — Drains funded accounts whose credit packs expire soonest (e.g., 14-day promo grants before 6-month packs), rotating evenly among packs expiring on the same day.
-- **`sequential`** — Deterministic single-account drain: keeps traffic on one healthy funded account until depleted or cooled, maximizing prompt-cache locality.
-- **`most-credits`** — Prefers the highest remaining credit balance (unlimited accounts first), ideal for high-multiplier models.
-- **`round-robin`** — Spreads requests evenly across all funded accounts, ideal for concurrent subagent swarms.
-- **Manual Pin (`/wb-use <uid>`)** — Locks traffic to a specific account while it is ready, still failing over automatically if it hits a cooldown or credit wall.
-- **Automatic Free-Model Routing (`x0.00`)** — Requests to free models like `hy4flash-free` automatically prefer healthy **zero-credit** accounts first so funded accounts stay cool and untouched.
-
----
+- **`expire-first`** *(default)*  -  Drains funded accounts whose credit packs expire soonest (e.g., 14-day promo grants before 6-month packs), rotating evenly among packs expiring on the same day.
+- **`sequential`**  -  Deterministic single-account drain: keeps traffic on one healthy funded account until depleted or cooled, maximizing prompt-cache locality.
+- **`most-credits`**  -  Prefers the highest remaining credit balance (unlimited accounts first), ideal for high-multiplier models.
+- **`round-robin`**  -  Spreads requests evenly across all funded accounts, ideal for concurrent subagent swarms.
+- **Manual Pin (`/wb-use <uid>`)**  -  Locks traffic to a specific account while it is ready, still failing over automatically if it hits a cooldown or credit wall.
+- **Automatic Free-Model Routing (`x0.00`)**  -  Requests to free models like `hy4flash-free` automatically prefer healthy **zero-credit** accounts first so funded accounts stay cool and untouched.
 
 ## Slash Commands
 
@@ -136,8 +145,6 @@ Switch anytime via `/wb-mode <strategy>`, the Web/Desktop Settings banner, or th
 | `/wb-account [enable \| disable] [uid-prefix]` | Enable or disable an account without deleting credentials |
 | `/wb-logout [uid-prefix]` | Remove a stored credential and purge all local state for that account |
 
----
-
 ## Native DSH-Go Mobile Console
 
 On **DSH-Go (`>=1.3.0`)**, tap the **WB Pro** button above the composer (if enabled) or open **WorkBuddy Pro** from **Features** or **Chat Details → Plugins**:
@@ -146,9 +153,7 @@ On **DSH-Go (`>=1.3.0`)**, tap the **WB Pro** button above the composer (if enab
 - **One-Tap Switchers:** Change routing strategy (`Expire` / `Seq` / `Most` / `RR`) or pin an active account (`Auto Pool` or any enabled account).
 - **Account Fuel Cards:** Health badges (`READY`, `LOW`, `EMPTY`, `COOL`, `11140`, `OFF`), credit bars, pack expiry dates, and scoped cooldown timers.
 - **Composer Button Toggle:** Turn the `WB Pro` quick-launch pill ON/OFF right from the console.
-- **Quick Actions:** Refresh All Credits, Clear All Cooldowns, and **Add Account (Global / China)** — opens the official login URL and automatically adds the account once approved.
-
----
+- **Quick Actions:** Refresh All Credits, Clear All Cooldowns, and **Add Account (Global / China)**  -  opens the official login URL and automatically adds the account once approved.
 
 ## Automated Upstream Sync
 
@@ -159,8 +164,6 @@ This repository runs [`.github/workflows/sync-upstream.yml`](.github/workflows/s
 4. Only when **100% green**, bumps the patch version, pushes `main`, and publishes a new GitHub Release.
 5. If a source conflict or test failure ever occurs, `main` is never touched and a diagnostic Issue is opened automatically.
 
----
-
 ## Security & Privacy
 
 - Loopback shim binds `127.0.0.1` only, enforces loopback `Host`/`Origin` + per-process random bearer secret.
@@ -168,11 +171,9 @@ This repository runs [`.github/workflows/sync-upstream.yml`](.github/workflows/s
 - `pool-state.json` never writes tokens, refresh tokens, or conversation text.
 - Deterministic per-UID device fingerprints (`wb2a` derivation) keep accounts isolated and stable across restarts.
 
----
-
 ## Credits & Attribution
 
-**MIT License** — see [LICENSE](LICENSE).
+**MIT License**  -  see [LICENSE](LICENSE).
 
 DSH WorkBuddy Pro stands on the shoulders of the open-source DSH and WorkBuddy community. Full credit goes to these upstream projects and authors:
 
@@ -184,4 +185,4 @@ DSH WorkBuddy Pro stands on the shoulders of the open-source DSH and WorkBuddy c
 | `workbuddy2api` *(archived/removed upstream)* | Sliverkiss | MIT | Original WorkBuddy OAuth device-code exchange, refresh flow & device fingerprint derivation |
 | `workbuddy2api-hub` | ardeyouxipianyi | MIT | Upstream OAuth / gateway interoperability research |
 | `workbuddy2api-panel` | Sliverkiss, linguo2625469 | MIT | Multi-account management & credit billing API conventions |
-| [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) & DSH-Go | DeepSeek AI / DSH Community | — | Cordis host runtime, `dsh-llm` provider seam, and DSH-Go View v2 native plugin protocol |
+| [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) & DSH-Go | DeepSeek AI / DSH Community |  -  | Cordis host runtime, `dsh-llm` provider seam, and DSH-Go View v2 native plugin protocol |

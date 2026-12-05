@@ -136,6 +136,22 @@ export type HostMessageKey =
   | 'goShowComposerButton'
   | 'goToastComposerOn'
   | 'goToastComposerOff'
+  | 'goTabRouting'
+  | 'goTabAccounts'
+  | 'goTabCustomize'
+  | 'goMetricExpiry'
+  | 'goChartCaption'
+  | 'goDisplayTitle'
+  | 'goLayoutLabel'
+  | 'goLayoutTabs'
+  | 'goLayoutCompact'
+  | 'goAccentLabel'
+  | 'goShowCreditChart'
+  | 'goActionRefresh'
+  | 'goActionUnpark'
+  | 'goOpenWebTitle'
+  | 'goOpenWebSub'
+  | 'goToastOpenWeb'
 
 const EN: Record<HostMessageKey, string> = {
   cmdLoginDesc: 'Sign in WorkBuddy account(s) via OAuth (supports region & batch links)',
@@ -239,6 +255,22 @@ const EN: Record<HostMessageKey, string> = {
   goShowComposerButton: 'Show "WB Pro" composer button',
   goToastComposerOn: 'WB Pro button shown',
   goToastComposerOff: 'WB Pro button hidden',
+  goTabRouting: 'Routing',
+  goTabAccounts: 'Accounts',
+  goTabCustomize: 'Customize',
+  goMetricExpiry: 'Next Expiry',
+  goChartCaption: 'Credit balance by account',
+  goDisplayTitle: 'Display & style',
+  goLayoutLabel: 'Panel layout',
+  goLayoutTabs: 'Tabs',
+  goLayoutCompact: 'Compact',
+  goAccentLabel: 'Accent color',
+  goShowCreditChart: 'Show credit bar chart',
+  goActionRefresh: 'Refresh',
+  goActionUnpark: 'Unpark All',
+  goOpenWebTitle: 'Open full Web console',
+  goOpenWebSub: 'Detailed accounts, model matrix & logs',
+  goToastOpenWeb: 'Opening DSH Web',
 }
 
 const ZH: Record<HostMessageKey, string> = {
@@ -343,6 +375,22 @@ const ZH: Record<HostMessageKey, string> = {
   goShowComposerButton: '在输入框上方显示「WB Pro」按钮',
   goToastComposerOn: '已显示 WB Pro 按钮',
   goToastComposerOff: '已隐藏 WB Pro 按钮',
+  goTabRouting: '调度',
+  goTabAccounts: '账号池',
+  goTabCustomize: '自定义',
+  goMetricExpiry: '最近到期',
+  goChartCaption: '各账号可用积分分布',
+  goDisplayTitle: '显示与外观',
+  goLayoutLabel: '面板布局',
+  goLayoutTabs: '分标签',
+  goLayoutCompact: '精简单页',
+  goAccentLabel: '主题强调色',
+  goShowCreditChart: '显示积分分布柱状图',
+  goActionRefresh: '刷新积分',
+  goActionUnpark: '解除冷却',
+  goOpenWebTitle: '打开完整网页控制台',
+  goOpenWebSub: '查看完整账号池、模型探测与日志',
+  goToastOpenWeb: '正在打开 DSH 网页版',
 }
 
 /** Format a localized host string with `{param}` substitution. */

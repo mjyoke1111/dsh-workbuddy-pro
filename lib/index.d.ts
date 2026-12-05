@@ -24,7 +24,7 @@ type HostLocale = 'en' | 'zh';
  * Defaults to `'en'` when unspecified or unrecognized.
  */
 declare function resolveHostLocale(configured?: string, envLocale?: string): HostLocale;
-type HostMessageKey = 'cmdLoginDesc' | 'cmdStatusDesc' | 'cmdLogoutDesc' | 'cmdAccountDesc' | 'cmdModeDesc' | 'cmdUseDesc' | 'cmdUnparkDesc' | 'cmdCreditsDesc' | 'confirmLabel' | 'confirmDesc' | 'confirmQuestion' | 'confirmHeader' | 'confirmDetailSuffix' | 'cancelled' | 'fallbackOpenLink' | 'fallbackRerun' | 'fallbackNoUi' | 'fallbackOpenShort' | 'fallbackRerunShort' | 'noAccounts' | 'accountsHeader' | 'disabledSuffix' | 'expiryExpired' | 'expiryMinutes' | 'expiryHours' | 'loginSucceeded' | 'loginModelsReady' | 'loginBatchHeader' | 'loginBatchFooter' | 'loginBatchRangeErr' | 'loginInvalidArg' | 'loginBeginErr' | 'loginBeginHost' | 'loginTimeout' | 'loginTimeoutHint' | 'loginExpiredHint' | 'loginFailed' | 'logoutNeedSelector' | 'noMatchingAccount' | 'logoutUsage' | 'logoutDone' | 'logoutNoRemaining' | 'accountInvalidVerb' | 'accountNeedSelector' | 'accountUsage' | 'accountEnabled' | 'accountDisabled' | 'modeCurrent' | 'modeOptions' | 'modeUsage' | 'modeUnknown' | 'modeUnsupported' | 'modeUpdated' | 'useAutoStatus' | 'usePinnedStatus' | 'useUnsupported' | 'useAutoDone' | 'usePinnedDone' | 'unparkUnsupported' | 'unparkAllDone' | 'unparkOneDone' | 'creditsUnsupported' | 'goEmptyTitle' | 'goEmptyMessage' | 'goAddGlobal' | 'goAddChina' | 'goPoolTitle' | 'goUsableCredits' | 'goReadyPool' | 'goNoExpiringPack' | 'goLocked' | 'goCooldownPrefix' | 'goNextRecovery' | 'goRoutingStrategy' | 'goActiveAccount' | 'goAutoPool' | 'goCreditsLabel' | 'goNotPolled' | 'goUnlimited' | 'goRefreshTitle' | 'goRefreshSub' | 'goClearTitle' | 'goClearSub' | 'goLoginGlobalTitle' | 'goLoginGlobalSub' | 'goLoginCnTitle' | 'goLoginCnSub' | 'goToastStrategy' | 'goToastAuto' | 'goToastPinned' | 'goToastUnparked' | 'goToastRefreshed' | 'goToastLoginOpen' | 'goToastLoginErr' | 'goPendingRefresh' | 'goShowComposerButton' | 'goToastComposerOn' | 'goToastComposerOff';
+type HostMessageKey = 'cmdLoginDesc' | 'cmdStatusDesc' | 'cmdLogoutDesc' | 'cmdAccountDesc' | 'cmdModeDesc' | 'cmdUseDesc' | 'cmdUnparkDesc' | 'cmdCreditsDesc' | 'confirmLabel' | 'confirmDesc' | 'confirmQuestion' | 'confirmHeader' | 'confirmDetailSuffix' | 'cancelled' | 'fallbackOpenLink' | 'fallbackRerun' | 'fallbackNoUi' | 'fallbackOpenShort' | 'fallbackRerunShort' | 'noAccounts' | 'accountsHeader' | 'disabledSuffix' | 'expiryExpired' | 'expiryMinutes' | 'expiryHours' | 'loginSucceeded' | 'loginModelsReady' | 'loginBatchHeader' | 'loginBatchFooter' | 'loginBatchRangeErr' | 'loginInvalidArg' | 'loginBeginErr' | 'loginBeginHost' | 'loginTimeout' | 'loginTimeoutHint' | 'loginExpiredHint' | 'loginFailed' | 'logoutNeedSelector' | 'noMatchingAccount' | 'logoutUsage' | 'logoutDone' | 'logoutNoRemaining' | 'accountInvalidVerb' | 'accountNeedSelector' | 'accountUsage' | 'accountEnabled' | 'accountDisabled' | 'modeCurrent' | 'modeOptions' | 'modeUsage' | 'modeUnknown' | 'modeUnsupported' | 'modeUpdated' | 'useAutoStatus' | 'usePinnedStatus' | 'useUnsupported' | 'useAutoDone' | 'usePinnedDone' | 'unparkUnsupported' | 'unparkAllDone' | 'unparkOneDone' | 'creditsUnsupported' | 'goEmptyTitle' | 'goEmptyMessage' | 'goAddGlobal' | 'goAddChina' | 'goPoolTitle' | 'goUsableCredits' | 'goReadyPool' | 'goNoExpiringPack' | 'goLocked' | 'goCooldownPrefix' | 'goNextRecovery' | 'goRoutingStrategy' | 'goActiveAccount' | 'goAutoPool' | 'goCreditsLabel' | 'goNotPolled' | 'goUnlimited' | 'goRefreshTitle' | 'goRefreshSub' | 'goClearTitle' | 'goClearSub' | 'goLoginGlobalTitle' | 'goLoginGlobalSub' | 'goLoginCnTitle' | 'goLoginCnSub' | 'goToastStrategy' | 'goToastAuto' | 'goToastPinned' | 'goToastUnparked' | 'goToastRefreshed' | 'goToastLoginOpen' | 'goToastLoginErr' | 'goPendingRefresh' | 'goShowComposerButton' | 'goToastComposerOn' | 'goToastComposerOff' | 'goTabRouting' | 'goTabAccounts' | 'goTabCustomize' | 'goMetricExpiry' | 'goChartCaption' | 'goDisplayTitle' | 'goLayoutLabel' | 'goLayoutTabs' | 'goLayoutCompact' | 'goAccentLabel' | 'goShowCreditChart' | 'goActionRefresh' | 'goActionUnpark' | 'goOpenWebTitle' | 'goOpenWebSub' | 'goToastOpenWeb';
 /** Format a localized host string with `{param}` substitution. */
 declare function msg(locale: HostLocale, key: HostMessageKey, params?: Record<string, string | number>): string;
 //#endregion
@@ -1521,6 +1521,10 @@ declare const CONFIG_VERSION = 1;
 declare const STATE_VERSION = 1;
 /** High-level health badge for one account. */
 type AccountHealth = 'ready' | 'low' | 'empty' | 'cooling' | 'restricted' | 'session_dead' | 'disabled';
+/** Layout style for the native DSH-Go mobile console. */
+type WbPanelLayout = 'tabs' | 'compact';
+/** Brand accent color options for the native DSH-Go mobile console. */
+type WbPanelAccent = 'indigo' | 'app' | 'violet' | 'blue' | 'teal' | 'amber' | 'pink';
 /** Persisted user preferences for the WorkBuddy Pro pool. */
 interface PoolConfig {
   version: typeof CONFIG_VERSION;
@@ -1535,6 +1539,12 @@ interface PoolConfig {
   showComposerButton: boolean;
   /** Last `config.showComposerButton` value observed from Cordis config (for change detection). */
   lastConfigShowComposerButton?: boolean;
+  /** Native DSH-Go console layout preference (`tabs` or `compact`). */
+  panelLayout?: WbPanelLayout;
+  /** Native DSH-Go console accent color (`indigo` default, or `app`/named colors). */
+  panelAccent?: WbPanelAccent;
+  /** Whether to display the horizontal credit-distribution bar chart in DSH-Go. */
+  showCreditChart?: boolean;
 }
 /** Last request telemetry recorded by the shim. */
 interface LastServedInfo {
@@ -1585,6 +1595,10 @@ interface PoolStateDocument {
   stableConversationId: boolean;
   /** Whether the `WB Pro` DSH-Go composer capsule is currently enabled. */
   showComposerButton?: boolean;
+  /** Native DSH-Go console display preferences. */
+  panelLayout?: WbPanelLayout;
+  panelAccent?: WbPanelAccent;
+  showCreditChart?: boolean;
   lastServed?: LastServedInfo;
   summary: PoolSummarySnapshot;
   accounts: readonly PoolAccountSnapshot[];
@@ -1610,6 +1624,9 @@ declare function updatePoolConfig(patch: Partial<{
   stableConversationId: boolean;
   showComposerButton: boolean;
   lastConfigShowComposerButton: boolean;
+  panelLayout: WbPanelLayout;
+  panelAccent: WbPanelAccent;
+  showCreditChart: boolean;
 }>): Promise<PoolConfig>;
 /** Persist the live pool read-model snapshot atomically (for DSH-Go & external tools). */
 declare function writePoolState(doc: PoolStateDocument): Promise<void>;
@@ -1931,12 +1948,19 @@ declare function workBuddyWebStatus(options: WorkBuddyStatusRouteOptions): Promi
 declare function workBuddyStatusHandler(deps: WorkBuddyStatusRouteOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 //#endregion
 //#region src/dshgo-panel.d.ts
+interface WbPanelPrefs {
+  panelLayout: WbPanelLayout;
+  panelAccent: WbPanelAccent;
+  showCreditChart: boolean;
+}
 /** Collaborators injected from the WorkBuddy Pro host runtime. */
 interface DshGoPanelDeps {
   getPoolState: () => PoolStateDocument | undefined;
   getLocale?: () => HostLocale;
   getShowComposerButton?: () => boolean;
   setShowComposerButton?: (enabled: boolean) => Promise<void>;
+  getPanelPrefs?: () => Partial<WbPanelPrefs>;
+  setPanelPrefs?: (patch: Partial<WbPanelPrefs>) => Promise<void>;
   subscribe: (listener: () => void) => () => void;
   setStrategy: (strategy: RoutingStrategy) => Promise<void>;
   setPinnedAccount: (uid: string | null) => Promise<void>;
@@ -1947,8 +1971,8 @@ interface DshGoPanelDeps {
     state: string;
   }>;
 }
-declare function buildSnapshot(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale, showComposerButton?: boolean): Record<string, unknown>;
-declare function buildView(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale): Record<string, unknown>;
+declare function buildSnapshot(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale, showComposerButton?: boolean, explicitPrefs?: Partial<WbPanelPrefs>): Record<string, unknown>;
+declare function buildView(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale, explicitPrefs?: Partial<WbPanelPrefs>): Record<string, unknown>;
 /** Register the native DSH-Go console panel when the host exposes `dshGo`. */
 declare function registerDshGoPanel(ctx: Context, deps: DshGoPanelDeps): void;
 //#endregion

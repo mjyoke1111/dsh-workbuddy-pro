@@ -41,6 +41,30 @@ export type AccountHealth =
   | 'session_dead'
   | 'disabled'
 
+/** Layout style for the native DSH-Go mobile console. */
+export type WbPanelLayout = 'tabs' | 'compact'
+
+/** Brand accent color options for the native DSH-Go mobile console. */
+export type WbPanelAccent = 'indigo' | 'app' | 'violet' | 'blue' | 'teal' | 'amber' | 'pink'
+
+export const ALL_WB_PANEL_ACCENTS: readonly WbPanelAccent[] = [
+  'indigo',
+  'app',
+  'violet',
+  'blue',
+  'teal',
+  'amber',
+  'pink',
+]
+
+export function isWbPanelLayout(value: unknown): value is WbPanelLayout {
+  return value === 'tabs' || value === 'compact'
+}
+
+export function isWbPanelAccent(value: unknown): value is WbPanelAccent {
+  return typeof value === 'string' && (ALL_WB_PANEL_ACCENTS as readonly string[]).includes(value)
+}
+
 /** Persisted user preferences for the WorkBuddy Pro pool. */
 export interface PoolConfig {
   version: typeof CONFIG_VERSION
@@ -55,6 +79,12 @@ export interface PoolConfig {
   showComposerButton: boolean
   /** Last `config.showComposerButton` value observed from Cordis config (for change detection). */
   lastConfigShowComposerButton?: boolean
+  /** Native DSH-Go console layout preference (`tabs` or `compact`). */
+  panelLayout?: WbPanelLayout
+  /** Native DSH-Go console accent color (`indigo` default, or `app`/named colors). */
+  panelAccent?: WbPanelAccent
+  /** Whether to display the horizontal credit-distribution bar chart in DSH-Go. */
+  showCreditChart?: boolean
 }
 
 /** Default pool configuration. */
@@ -117,6 +147,10 @@ export interface PoolStateDocument {
   stableConversationId: boolean
   /** Whether the `WB Pro` DSH-Go composer capsule is currently enabled. */
   showComposerButton?: boolean
+  /** Native DSH-Go console display preferences. */
+  panelLayout?: WbPanelLayout
+  panelAccent?: WbPanelAccent
+  showCreditChart?: boolean
   lastServed?: LastServedInfo
   summary: PoolSummarySnapshot
   accounts: readonly PoolAccountSnapshot[]
@@ -255,6 +289,9 @@ export async function readPoolConfig(): Promise<PoolConfig> {
     const lastConfigShowComposerButton = typeof obj['lastConfigShowComposerButton'] === 'boolean'
       ? obj['lastConfigShowComposerButton']
       : undefined
+    const panelLayout = isWbPanelLayout(obj['panelLayout']) ? obj['panelLayout'] : undefined
+    const panelAccent = isWbPanelAccent(obj['panelAccent']) ? obj['panelAccent'] : undefined
+    const showCreditChart = typeof obj['showCreditChart'] === 'boolean' ? obj['showCreditChart'] : undefined
     return {
       version: CONFIG_VERSION,
       strategy,
@@ -263,6 +300,9 @@ export async function readPoolConfig(): Promise<PoolConfig> {
       stableConversationId,
       showComposerButton,
       ...(lastConfigShowComposerButton === undefined ? {} : { lastConfigShowComposerButton }),
+      ...(panelLayout === undefined ? {} : { panelLayout }),
+      ...(panelAccent === undefined ? {} : { panelAccent }),
+      ...(showCreditChart === undefined ? {} : { showCreditChart }),
     }
   } catch {
     return { ...DEFAULT_POOL_CONFIG }
@@ -278,6 +318,9 @@ export async function updatePoolConfig(
     stableConversationId: boolean
     showComposerButton: boolean
     lastConfigShowComposerButton: boolean
+    panelLayout: WbPanelLayout
+    panelAccent: WbPanelAccent
+    showCreditChart: boolean
   }>,
 ): Promise<PoolConfig> {
   const path = poolConfigPath()
@@ -297,6 +340,12 @@ export async function updatePoolConfig(
     ? current.lastConfigShowComposerButton
     : patch.lastConfigShowComposerButton
   if (nextLastCfg !== undefined) next.lastConfigShowComposerButton = nextLastCfg
+  const nextLayout = patch.panelLayout ?? current.panelLayout
+  if (nextLayout !== undefined) next.panelLayout = nextLayout
+  const nextAccent = patch.panelAccent ?? current.panelAccent
+  if (nextAccent !== undefined) next.panelAccent = nextAccent
+  const nextChart = patch.showCreditChart ?? current.showCreditChart
+  if (nextChart !== undefined) next.showCreditChart = nextChart
 
   await mkdir(dir, { recursive: true })
   await withFileLock(path, () =>
