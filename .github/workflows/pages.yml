@@ -25,7 +25,7 @@ jobs:
       - name: Generate DSH Format-1 Market Index
         run: node scripts/build-market-index.mjs --commit "${{ github.sha }}" --out docs/market.json
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs
 
