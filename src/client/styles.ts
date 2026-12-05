@@ -34,8 +34,7 @@
  * @module dsh-workbuddy-oauth/client/styles
  */
 
-/** Marks the injected tag, and keeps a second injection from duplicating it. */
-const STYLE_TAG_ID = 'dsh-workbuddy-oauth/client'
+import { PLUGIN_PACKAGE_NAME, STYLE_TAG_ID } from '../brand.ts'
 
 /**
  * Card stylesheet.
@@ -409,6 +408,66 @@ const CSS = `
 }
 .wb-credit-unit { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-tertiary); }
 .wb-credit-unlimited { font-size: 14px; font-weight: 600; color: var(--dsw-alias-state-success-primary); }
+
+/* ============================================================
+   WorkBuddy Pro — Pool summary banner, controls & health pills
+   ============================================================ */
+.wb-pool-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.wb-pool-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: baseline;
+}
+.wb-pool-stat { display: flex; flex-direction: column; gap: 1px; }
+.wb-pool-stat-label { font-size: 10px; color: var(--dsw-alias-label-tertiary); text-transform: uppercase; letter-spacing: 0.03em; }
+.wb-pool-stat-val { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.wb-pool-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.wb-control-field { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.wb-select {
+  height: 26px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.wb-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.wb-pill-ready { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent); color: var(--dsw-alias-state-success-primary); }
+.wb-pill-low { background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 18%, transparent); color: var(--dsw-alias-state-warning-primary); }
+.wb-pill-empty { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); }
+.wb-pill-cooling { background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 20%, transparent); color: var(--dsw-alias-state-warning-primary); }
+.wb-pill-restricted, .wb-pill-dead { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent); color: var(--dsw-alias-state-error-primary); }
+.wb-pill-pin { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); color: var(--dsw-alias-brand-primary); }
+.wb-pack-list { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.wb-pack-row { font-size: 11px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 `
 
 /**
@@ -421,7 +480,7 @@ export function installStyles(): void {
   if (typeof document === 'undefined') return
   if (document.querySelector(`style[data-plugin-css="${STYLE_TAG_ID}"]`) !== null) return
   const tag = document.createElement('style')
-  tag.dataset['plugin'] = 'dsh-workbuddy-oauth'
+  tag.dataset['plugin'] = PLUGIN_PACKAGE_NAME
   tag.dataset['pluginCss'] = STYLE_TAG_ID
   tag.textContent = CSS
   document.head.appendChild(tag)

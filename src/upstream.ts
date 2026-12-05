@@ -13,7 +13,7 @@
  * @module dsh-workbuddy-oauth/upstream
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   appUserAgent,
   chatUserAgent,
@@ -122,6 +122,8 @@ export interface WorkBuddyCreditAccount {
   remain: number
   size: number
   unlimited?: true
+  /** Epoch ms when this package / cycle expires, when upstream provides it. */
+  expiresAtMs?: number
 }
 
 /** Aggregated credit answer for one credential. */
@@ -153,7 +155,17 @@ export interface WorkBuddyRefreshOutcome {
 /** Chat answer: either a live SSE response or a classified failure. */
 export type WorkBuddyChatResult =
   | { ok: true; response: Response }
-  | { ok: false; status: number; kind: UpstreamErrorKind; message: string }
+  | {
+    ok: false
+    status: number
+    kind: UpstreamErrorKind
+    message: string
+    /**
+     * Epoch ms when a rate-limited daily window reopens, when the upstream body
+     * named `resetAt` (see {@link dailyWindowResetAtMs}).
+     */
+    resetAtMs?: number
+  }
 
 const CN_CHAT_BASE = 'https://copilot.tencent.com'
 const CN_BILLING_BASE = 'https://www.codebuddy.cn'
@@ -355,6 +367,61 @@ const ACCOUNT_RESTRICTED_MARKERS: readonly string[] = [
 ]
 
 /**
+ * The instant a rate window reopens, as stated by the upstream.
+ *
+ * A spent free daily window answers 429 with `{"data":{"resetAt":…}}` hours
+ * ahead. Accepts 9–10 digit seconds or 11–13 digit milliseconds.
+ */
+export function dailyWindowResetAtMs(body: string): number | undefined {
+  const match = /"resetAt"\s*:\s*(\d{9,13})/.exec(body)
+  if (match === null) return undefined
+  const raw = Number(match[1])
+  if (!Number.isFinite(raw) || raw <= 0) return undefined
+  return raw < 1e11 ? raw * 1_000 : raw
+}
+
+/**
+ * Parse an upstream billing expiry timestamp (`DeductionEndTime` epoch ms/s or
+ * `"YYYY-MM-DD HH:MM:SS"` UTC+8 / ISO string).
+ */
+export function parsePackExpiryMs(account: Record<string, unknown>): number | undefined {
+  for (const key of ['DeductionEndTime', 'PackageEndTime', 'CycleEndTime']) {
+    const raw = account[key]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      const ms = raw < 1e11 ? raw * 1_000 : raw
+      // Guard against sentinel far-future values like 9999-99-99 or epoch 0.
+      if (ms > 1_000_000_000_000 && ms < 4_102_444_800_000) return ms
+    }
+    if (typeof raw === 'string' && raw.trim() !== '' && !raw.startsWith('9999')) {
+      const trimmed = raw.trim()
+      // WorkBuddy billing timestamps arrive as "YYYY-MM-DD HH:MM:SS" (UTC+8).
+      const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)
+        ? `${trimmed.replace(' ', 'T')}+08:00`
+        : trimmed
+      const parsed = Date.parse(normalized)
+      if (Number.isFinite(parsed) && parsed > 1_000_000_000_000 && parsed < 4_102_444_800_000) {
+        return parsed
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Derive a deterministic UUIDv4-shaped `X-Conversation-ID` for `(uid, sessionKey)`.
+ *
+ * Keeps multi-turn turns on the same account inside one logical conversation
+ * while giving failover to another account a distinct conversation id.
+ */
+export function deriveConversationId(uid: string, sessionKey: string): string {
+  const bytes = createHash('sha256').update(`wbpro:conv:${uid}:${sessionKey}`, 'utf8').digest()
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
+  const hex = bytes.subarray(0, 16).toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/**
  * Classify an upstream failure from its HTTP status and body excerpt.
  *
  * **Credit is checked before the status-code fallbacks, deliberately.** The
@@ -398,9 +465,13 @@ export function classifyUpstreamError(status: number, body: string): UpstreamErr
 
 /**
  * Extract a user-facing error message from an upstream JSON response body.
- * Prefers WorkBuddy's localized `displayMsg.zh` / `displayMsg.en`, falling back to `msg`.
+ * Prefers `displayMsg[preferLocale]` (`en` by default for international users),
+ * falling back to the alternate locale and then `msg`.
  */
-export function extractDisplayErrorMessage(body: string): string | undefined {
+export function extractDisplayErrorMessage(
+  body: string,
+  preferLocale: 'en' | 'zh' = 'en',
+): string | undefined {
   const trimmed = body.trim()
   if (!trimmed.startsWith('{')) return undefined
   try {
@@ -410,11 +481,11 @@ export function extractDisplayErrorMessage(body: string): string | undefined {
     const displayMsg = obj['displayMsg']
     if (typeof displayMsg === 'object' && displayMsg !== null && !Array.isArray(displayMsg)) {
       const localized = displayMsg as Record<string, unknown>
-      if (typeof localized['zh'] === 'string' && localized['zh'].trim() !== '') {
-        return localized['zh'].trim()
-      }
-      if (typeof localized['en'] === 'string' && localized['en'].trim() !== '') {
-        return localized['en'].trim()
+      const order: readonly ('en' | 'zh')[] = preferLocale === 'zh' ? ['zh', 'en'] : ['en', 'zh']
+      for (const lang of order) {
+        if (typeof localized[lang] === 'string' && localized[lang].trim() !== '') {
+          return localized[lang].trim()
+        }
       }
     }
     if (typeof obj['msg'] === 'string' && obj['msg'].trim() !== '') {
@@ -475,9 +546,9 @@ function commonHeaders(credential: WorkBuddyCredential): Record<string, string> 
  * trio marks the channel rather than carrying conversation state. Fresh ids also
  * keep concurrent sub-agents off one shared conversation.
  */
-function conversationHeaders(): Record<string, string> {
+function conversationHeaders(conversationId?: string): Record<string, string> {
   return {
-    'X-Conversation-ID': randomUUID(),
+    'X-Conversation-ID': conversationId !== undefined && conversationId !== '' ? conversationId : randomUUID(),
     'X-Conversation-Request-ID': randomUUID(),
     'X-Conversation-Message-ID': randomUUID(),
   }
@@ -490,7 +561,12 @@ function conversationHeaders(): Record<string, string> {
  * chat and probe requests. Refresh shares `commonHeaders` but never this
  * override, so the two paths cannot drift into each other.
  */
-function chatHeaders(credential: WorkBuddyCredential, userAgent: string, clientVersion: string): Record<string, string> {
+function chatHeaders(
+  credential: WorkBuddyCredential,
+  userAgent: string,
+  clientVersion: string,
+  conversationId?: string,
+): Record<string, string> {
   const headers: Record<string, string> = {
     ...commonHeaders(credential),
     'User-Agent': userAgent,
@@ -505,7 +581,7 @@ function chatHeaders(credential: WorkBuddyCredential, userAgent: string, clientV
     'X-IDE-Name': 'WorkBuddy',
     'X-IDE-Version': clientVersion,
     'X-Product': 'SaaS',
-    ...conversationHeaders(),
+    ...conversationHeaders(conversationId),
   }
   return headers
 }
@@ -796,6 +872,7 @@ export class WorkBuddyUpstreamClient {
     credential: WorkBuddyCredential,
     bodyJson: string,
     signal?: AbortSignal,
+    options?: { conversationId?: string },
   ): Promise<WorkBuddyChatResult> {
     const region = regionOf(credential.domain)
     // Identity resolution must never block a message: any failure — a thrown
@@ -814,7 +891,10 @@ export class WorkBuddyUpstreamClient {
     try {
       response = await fetch(`${chatBase(credential)}/v2/chat/completions`, {
         method: 'POST',
-        headers: { ...chatHeaders(credential, userAgent, identity.clientVersion), 'Authorization': `Bearer ${credential.accessToken}` },
+        headers: {
+          ...chatHeaders(credential, userAgent, identity.clientVersion, options?.conversationId),
+          'Authorization': `Bearer ${credential.accessToken}`,
+        },
         body: region === 'global' ? prepareInternationalChatBody(bodyJson) : prepareCnChatBody(bodyJson),
         ...signal === undefined ? {} : { signal },
       })
@@ -823,11 +903,13 @@ export class WorkBuddyUpstreamClient {
     }
     if (response.ok) return { ok: true, response }
     const text = (await response.text()).slice(0, ERROR_BODY_LIMIT)
+    const resetAtMs = dailyWindowResetAtMs(text)
     return {
       ok: false,
       status: response.status,
       kind: classifyUpstreamError(response.status, text),
       message: text,
+      ...(resetAtMs === undefined ? {} : { resetAtMs }),
     }
   }
 
@@ -1049,10 +1131,12 @@ export class WorkBuddyUpstreamClient {
       else remain = capacityRemain
       if (remain < 0) remain = 0
       total += remain
+      const expiresAtMs = parsePackExpiryMs(account)
       accounts.push({
         packageName: typeof account['PackageName'] === 'string' ? account['PackageName'] : '(unnamed)',
         remain,
         size: size > 0 ? size : numberField('CapacitySize'),
+        ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
       })
     }
     return { total, accounts }

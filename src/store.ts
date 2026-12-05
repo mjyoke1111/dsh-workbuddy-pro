@@ -36,13 +36,29 @@ import {
   type WorkBuddyCredential,
 } from './credentials.ts'
 import { disabledUids } from './account-state.ts'
-import { readCooldowns, writeCooldown, clearCooldown } from './cooldown-state.ts'
+import { readCooldowns, writeCooldown, clearCooldown, clearCooldowns } from './cooldown-state.ts'
 import type { WorkBuddyRegion } from './region.ts'
 import { refreshCredential, needsRefresh } from './refresh.ts'
+import {
+  activeCooldownsForUid,
+  clearScopedCooldowns,
+  earliestReadyAtForRequest,
+  readScopedCooldowns,
+  scopedCooldownKey,
+  writeScopedCooldown,
+  type CooldownCheckRequest,
+  type ScopedCooldownEntry,
+} from './scoped-cooldown.ts'
+import {
+  selectFromPool,
+  type AccountCreditSnapshot,
+  type RequestRoutingContext,
+  type RoutingStrategy,
+} from './pool-scheduler.ts'
 
 /** Thrown when no usable credential exists; the shim maps this to HTTP 401. */
 export class NotSignedInError extends Error {
-  constructor(message = '尚未登录 WorkBuddy。请先执行 /wb-login 完成登录。') {
+  constructor(message = 'Not signed in to WorkBuddy. Run /wb-login to sign in.') {
     super(message)
     this.name = 'NotSignedInError'
   }
@@ -60,6 +76,8 @@ export interface ResolveOptions {
    * only narrows the candidate set.
    */
   exclude?: readonly string[]
+  /** Model & billing hints for scoped cooldowns and free-vs-paid routing. */
+  request?: RequestRoutingContext
 }
 
 /** What the ported code needs from a credential store. */
@@ -74,6 +92,34 @@ export interface CredentialStore {
    *   a different account without the caller having to name one.
    */
   resolve(sessionKey?: string, options?: ResolveOptions): Promise<WorkBuddyCredential>
+  /**
+   * When the pool next opens up for `request`, or `undefined` when at least
+   * one enabled account can serve right now.
+   */
+  earliestReadyAt?(request?: CooldownCheckRequest): Promise<number | undefined>
+  /**
+   * Record a measured credit snapshot (or numeric balance) for one account, or
+   * clear it with `undefined`.
+   */
+  noteCredits?(uid: string, snapshot: AccountCreditSnapshot | number | undefined): void
+  /** Read the cached credit snapshot for one account, if measured. */
+  getCreditSnapshot?(uid: string): AccountCreditSnapshot | undefined
+  /** Record a typed, scoped failure cooldown (persisted to `scoped-cooldowns.json`). */
+  noteScopedFailure?(entry: Omit<ScopedCooldownEntry, 'updatedAtMs'>): void
+  /** Active cooldown entries for one uid (both scoped and legacy flat entries). */
+  getActiveCooldowns?(uid: string, nowMs?: number): ScopedCooldownEntry[]
+  /** Active cooldown entries across all uids in this store. */
+  getAllActiveCooldowns?(nowMs?: number): ScopedCooldownEntry[]
+  /** Clear every persisted cooldown in this store. */
+  clearAllFailures?(): Promise<void>
+  /** Active routing strategy for this store. */
+  getStrategy?(): RoutingStrategy
+  /** Update the active routing strategy in memory. */
+  setStrategy?(strategy: RoutingStrategy): void
+  /** Explicit manual account pin, or `undefined` for automatic routing. */
+  getPinnedUid?(): string | undefined
+  /** Pin or clear a manual active account override. */
+  setPinnedUid?(uid: string | undefined): void
   /** The current credential without refreshing, or `undefined` when none. */
   current(): Promise<WorkBuddyCredential | undefined>
   /**
@@ -161,6 +207,10 @@ export interface CredentialStoreOptions {
    * wrong region's token.
    */
   region?: WorkBuddyRegion
+  /** Initial routing strategy; defaults to `'expire-first'`. */
+  strategy?: RoutingStrategy
+  /** Initial explicit account pin, if any. */
+  pinnedUid?: string
   /** Clock, injectable for tests. */
   now?: () => number
   /** Refresh hook, injectable for tests. Defaults to {@link refreshCredential}. */
@@ -180,47 +230,64 @@ export function createCredentialStore(options: CredentialStoreOptions = {}): Cre
   const refresh = options.refresh ?? refreshCredential
   const region = options.region
 
-  // Rotation state and failure cooldowns. Both are per-instance (and therefore
-  // per-region, because each region builds its own store). The cooldown map is
-  // write-through persisted (see ./cooldown-state.ts): a restart must not
-  // resurrect an account that just exhausted its credit, because the failure it
-  // would hit is exactly the one the cooldown exists to avoid. The rotation
-  // cursor stays in-memory — restarting from the first account is harmless.
   let cursor = 0
+  let strategy: RoutingStrategy = options.strategy ?? 'expire-first'
+  let manualPinnedUid: string | undefined = options.pinnedUid
   const cooldownUntilMs = new Map<string, number>()
-  // The persisted map is loaded in the background rather than awaited in this
-  // (synchronous) factory: `resolve`/`current` await this promise before their
-  // first selection, so no request is served from a half-loaded map, and a
-  // missing or damaged file costs nothing. Entries for the other region's
-  // accounts are simply never matched — candidates are filtered per region.
-  const cooldownLoaded: Promise<void> = readCooldowns(now())
-    .then((loaded) => {
-      for (const [uid, until] of loaded) cooldownUntilMs.set(uid, until)
-    })
-    .catch(() => {})
-  // Conversation → account affinity. In-memory and TTL-bounded: a conversation
-  // that has been quiet for a while re-picks, which is fine for a personal
-  // install. Affinity is deliberately not persisted — its 30-minute TTL does
-  // not survive a host restart anyway, since conversations do not either.
+  const scopedCooldowns = new Map<string, ScopedCooldownEntry>()
+  const creditSnapshots = new Map<string, AccountCreditSnapshot>()
+
+  const cooldownLoaded: Promise<void> = Promise.all([
+    readCooldowns(now())
+      .then((loaded) => {
+        for (const [uid, until] of loaded) cooldownUntilMs.set(uid, until)
+      })
+      .catch(() => {}),
+    readScopedCooldowns(now())
+      .then((loaded) => {
+        for (const [key, entry] of loaded) scopedCooldowns.set(key, entry)
+      })
+      .catch(() => {}),
+  ]).then(() => undefined)
+
   const affinity = new Map<string, { uid: string; expiresAt: number }>()
+
+  /** Merge legacy flat cooldowns + scoped cooldowns into one active list. */
+  const allCooldownEntries = (nowMs: number): ScopedCooldownEntry[] => {
+    const merged: ScopedCooldownEntry[] = []
+    for (const [key, entry] of scopedCooldowns) {
+      if (entry.untilMs <= nowMs) {
+        scopedCooldowns.delete(key)
+      } else {
+        merged.push(entry)
+      }
+    }
+    for (const [uid, until] of cooldownUntilMs) {
+      if (until <= nowMs) {
+        cooldownUntilMs.delete(uid)
+      } else {
+        merged.push({
+          uid,
+          scope: 'account',
+          kind: 'soft_rate',
+          untilMs: until,
+          updatedAtMs: nowMs,
+        })
+      }
+    }
+    return merged
+  }
 
   /** Credentials this store may serve: its own region's, when one is set. */
   const candidates = async (): Promise<readonly WorkBuddyCredential[]> => {
     const all = await listCredentials()
     const byRegion = region === undefined ? all : all.filter((credential) => credential.region === region)
-    // A disabled account is stored but must not be selected: its token is never
-    // spent until re-enabled. Read fresh so a toggle in another window applies
-    // on the next selection.
     const disabled = await disabledUids()
     return byRegion.filter((credential) => !disabled.has(credential.uid))
   }
 
-  /** Whether an account may serve a request right now (enabled, not cooled). */
-  const selectable = (credential: WorkBuddyCredential): boolean =>
-    (cooldownUntilMs.get(credential.uid) ?? 0) <= now()
-
   /** The account pinned to a conversation, when the pin is still alive. */
-  const pinnedUid = (sessionKey: string | undefined): string | undefined => {
+  const pinnedSessionUid = (sessionKey: string | undefined): string | undefined => {
     if (sessionKey === undefined) return undefined
     const entry = affinity.get(sessionKey)
     if (entry === undefined) return undefined
@@ -231,7 +298,7 @@ export function createCredentialStore(options: CredentialStoreOptions = {}): Cre
     return entry.uid
   }
 
-  const pin = (sessionKey: string | undefined, uid: string): void => {
+  const pinSession = (sessionKey: string | undefined, uid: string): void => {
     if (sessionKey === undefined) return
     affinity.set(sessionKey, { uid, expiresAt: now() + SESSION_AFFINITY_TTL_MS })
   }
@@ -240,7 +307,16 @@ export function createCredentialStore(options: CredentialStoreOptions = {}): Cre
     async current(): Promise<WorkBuddyCredential | undefined> {
       await cooldownLoaded
       const creds = await candidates()
-      const chosen = chooseRotating(creds, cursor, cooldownUntilMs, now())
+      const nowMs = now()
+      const chosen = selectFromPool({
+        credentials: creds,
+        strategy,
+        pinnedUid: manualPinnedUid,
+        cursor,
+        cooldowns: allCooldownEntries(nowMs),
+        credits: creditSnapshots,
+        now: nowMs,
+      })
       if (chosen === undefined) return undefined
       cursor = chosen.nextCursor
       return chosen.credential
@@ -248,66 +324,142 @@ export function createCredentialStore(options: CredentialStoreOptions = {}): Cre
 
     async resolve(sessionKey?: string, options?: ResolveOptions): Promise<WorkBuddyCredential> {
       await cooldownLoaded
-      // Candidates this request already failed on are removed before any rule
-      // runs: affinity must not hand back an account the caller just rejected,
-      // and rotation must not pick it again either. A failure usually also
-      // writes a cooldown, which hides the account anyway — this covers the
-      // classes that deliberately do not park (a revoked session), where the pin
-      // would otherwise keep the same dead account for the rest of the request.
       const excluded = new Set(options?.exclude ?? [])
       const creds = (await candidates()).filter((credential) => !excluded.has(credential.uid))
+      const nowMs = now()
+      const selected = selectFromPool({
+        credentials: creds,
+        strategy,
+        pinnedUid: manualPinnedUid,
+        sessionPinnedUid: pinnedSessionUid(sessionKey),
+        cursor,
+        cooldowns: allCooldownEntries(nowMs),
+        credits: creditSnapshots,
+        request: options?.request,
+        now: nowMs,
+      })
+      if (selected === undefined) throw new NotSignedInError()
+      cursor = selected.nextCursor
+      const chosen = selected.credential
+      pinSession(sessionKey, chosen.uid)
 
-      // Session affinity first: a conversation keeps its account as long as that
-      // account is still selectable. A cooled or disabled account is not served
-      // by affinity — that would let a pinned conversation bypass cooldown.
-      let chosen: WorkBuddyCredential | undefined
-      const pinned = pinnedUid(sessionKey)
-      if (pinned !== undefined) {
-        chosen = creds.find((credential) => credential.uid === pinned && selectable(credential))
-        if (chosen !== undefined) pin(sessionKey, chosen.uid)
-      }
+      if (!needsRefresh(chosen, nowMs)) return chosen
 
-      // No live pin: rotate to the next ready account and pin it for this
-      // conversation, so the *next* turn in the same conversation keeps it.
-      if (chosen === undefined) {
-        const rotating = chooseRotating(creds, cursor, cooldownUntilMs, now())
-        if (rotating === undefined) throw new NotSignedInError()
-        cursor = rotating.nextCursor
-        chosen = rotating.credential
-        pin(sessionKey, chosen.uid)
-      }
-
-      // A credential with no refresh token cannot be refreshed, so attempting
-      // it would fail pointlessly. Serve it and let the upstream reject it,
-      // which produces a clearer message ("sign in again") than a refresh
-      // failure would.
-      if (!needsRefresh(chosen, now())) return chosen
-
-      // Expired or inside the margin: refresh, and re-read on success so the
-      // caller gets the committed credential rather than our in-memory guess.
       const outcome = await refresh(chosen.uid)
       if (outcome.status === 'failed') {
-        // Refresh failure is reported as a sign-in problem: retrying cannot
-        // help, and the user's action is the same either way.
         throw new NotSignedInError(
-          `账号 ${displayNameOf(chosen)} 的登录已失效，请重新执行 /wb-login。原因：${outcome.reason}`,
+          `Session expired for ${displayNameOf(chosen)} — please run /wb-login again. Reason: ${outcome.reason}`,
         )
       }
       const refreshed = await readCredential(credentialPath(chosen.uid))
       return refreshed ?? outcome.credential
     },
 
+    async earliestReadyAt(request?: CooldownCheckRequest): Promise<number | undefined> {
+      await cooldownLoaded
+      const creds = await candidates()
+      if (creds.length === 0) return undefined
+      const nowMs = now()
+      return earliestReadyAtForRequest(
+        creds.map((c) => c.uid),
+        allCooldownEntries(nowMs),
+        request,
+        nowMs,
+      )
+    },
+
+    noteCredits(uid: string, snapshot: AccountCreditSnapshot | number | undefined): void {
+      if (snapshot === undefined) {
+        creditSnapshots.delete(uid)
+      } else if (typeof snapshot === 'number') {
+        const existing = creditSnapshots.get(uid)
+        creditSnapshots.set(uid, {
+          total: snapshot,
+          packs: existing?.packs ?? [],
+          ...(existing?.soonestExpiryMs === undefined || snapshot <= 0
+            ? {}
+            : { soonestExpiryMs: existing.soonestExpiryMs }),
+          fetchedAtMs: now(),
+        })
+      } else {
+        creditSnapshots.set(uid, snapshot)
+      }
+    },
+
+    getCreditSnapshot(uid: string): AccountCreditSnapshot | undefined {
+      return creditSnapshots.get(uid)
+    },
+
+    noteScopedFailure(input: Omit<ScopedCooldownEntry, 'updatedAtMs'>): void {
+      const nowMs = now()
+      const entry: ScopedCooldownEntry = { ...input, updatedAtMs: nowMs }
+      scopedCooldowns.set(scopedCooldownKey(entry), entry)
+      void writeScopedCooldown(entry, nowMs).catch(() => {})
+      if (entry.scope === 'account') {
+        cooldownUntilMs.set(entry.uid, entry.untilMs)
+        void writeCooldown(entry.uid, entry.untilMs, nowMs).catch(() => {})
+      }
+    },
+
+    getActiveCooldowns(uid: string, nowMs: number = now()): ScopedCooldownEntry[] {
+      const scoped = activeCooldownsForUid(scopedCooldowns.values(), uid, nowMs)
+      const legacyUntil = cooldownUntilMs.get(uid)
+      if (
+        legacyUntil !== undefined
+        && legacyUntil > nowMs
+        && !scoped.some((e) => e.scope === 'account' && e.untilMs >= legacyUntil)
+      ) {
+        scoped.push({ uid, scope: 'account', kind: 'soft_rate', untilMs: legacyUntil, updatedAtMs: nowMs })
+      }
+      return scoped.sort((a, b) => a.untilMs - b.untilMs)
+    },
+
+    getAllActiveCooldowns(nowMs: number = now()): ScopedCooldownEntry[] {
+      return allCooldownEntries(nowMs)
+    },
+
     noteFailure(uid: string, untilMs: number): void {
+      const nowMs = now()
       cooldownUntilMs.set(uid, untilMs)
-      // Write-through: the file is what a restart reads back. The write is
-      // tracked in `pendingWrites` (see ./cooldown-state.ts) so tests can await
-      // it deterministically instead of sleeping; in production nothing waits.
-      void writeCooldown(uid, untilMs, now()).catch(() => {})
+      void writeCooldown(uid, untilMs, nowMs).catch(() => {})
     },
 
     async clearFailure(uid: string): Promise<void> {
+      const nowMs = now()
       cooldownUntilMs.delete(uid)
-      await clearCooldown(uid, now()).catch(() => false)
+      for (const [key, entry] of scopedCooldowns) {
+        if (entry.uid === uid) scopedCooldowns.delete(key)
+      }
+      await Promise.all([
+        clearCooldown(uid, nowMs).catch(() => false),
+        clearScopedCooldowns(uid, nowMs).catch(() => 0),
+      ])
+    },
+
+    async clearAllFailures(): Promise<void> {
+      const nowMs = now()
+      cooldownUntilMs.clear()
+      scopedCooldowns.clear()
+      await Promise.all([
+        clearCooldowns().catch(() => {}),
+        clearScopedCooldowns(undefined, nowMs).catch(() => 0),
+      ])
+    },
+
+    getStrategy(): RoutingStrategy {
+      return strategy
+    },
+
+    setStrategy(next: RoutingStrategy): void {
+      strategy = next
+    },
+
+    getPinnedUid(): string | undefined {
+      return manualPinnedUid
+    },
+
+    setPinnedUid(uid: string | undefined): void {
+      manualPinnedUid = uid === undefined || uid.trim() === '' ? undefined : uid.trim()
     },
   }
 }

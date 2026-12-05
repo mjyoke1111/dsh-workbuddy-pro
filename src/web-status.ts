@@ -33,6 +33,8 @@ import {
 } from './status-paths.ts'
 import type { WorkBuddyModelInfo } from './catalog.ts'
 import type { WorkBuddyProbeRecord } from './probe-store.ts'
+import type { PoolStateDocument } from './pool-state.ts'
+import { LOG_PREFIX } from './brand.ts'
 
 /**
  * One region's live contributors.
@@ -91,6 +93,8 @@ export interface WorkBuddyStatusRouteOptions {
   disabled?: () => Promise<ReadonlySet<string>>
   /** The in-process control key handed to the card. */
   controlKey: string
+  /** Live pool telemetry snapshot (Pro). */
+  pool?: () => PoolStateDocument | undefined
   /** Clock, injectable for tests. */
   now?: () => number
 }
@@ -99,14 +103,32 @@ export interface WorkBuddyStatusRouteOptions {
 function accountViews(
   credentials: readonly WorkBuddyCredential[],
   disabled: ReadonlySet<string>,
+  pool?: PoolStateDocument,
 ): readonly WorkBuddyWebAccount[] {
-  return credentials.map(credential => ({
-    uid: credential.uid,
-    label: displayNameOf(credential),
-    region: credential.region,
-    expiresAtMs: credential.expiresAtMs,
-    enabled: !disabled.has(credential.uid),
-  }))
+  const byUid = new Map(pool?.accounts.map((acc) => [acc.uid, acc]) ?? [])
+  return credentials.map(credential => {
+    const live = byUid.get(credential.uid)
+    return {
+      uid: credential.uid,
+      label: displayNameOf(credential),
+      region: credential.region,
+      expiresAtMs: credential.expiresAtMs,
+      enabled: !disabled.has(credential.uid),
+      ...(live === undefined
+        ? {}
+        : {
+            health: live.health,
+            ...(live.credits === undefined ? {} : { credits: live.credits }),
+            cooldowns: live.cooldowns,
+            ...(live.lastUsedAtMs === undefined ? {} : { lastUsedAtMs: live.lastUsedAtMs }),
+            ...(live.lastModelId === undefined ? {} : { lastModelId: live.lastModelId }),
+            requestsOk: live.requestsOk,
+            requestsFailed: live.requestsFailed,
+            isPinned: live.isPinned,
+            isLastServed: live.isLastServed,
+          }),
+    }
+  })
 }
 
 /** One model's display fields. */
@@ -160,12 +182,14 @@ export async function workBuddyWebStatus(options: WorkBuddyStatusRouteOptions): 
   const credentials = await (options.credentials ?? listCredentials)()
   const disabled = await (options.disabled ?? disabledUids)()
   const signedInRegions = new Set(credentials.map(credential => credential.region))
+  const pool = options.pool?.()
   return {
     status: 'ok',
     version: PLUGIN_VERSION,
-    accounts: accountViews(credentials, disabled),
+    accounts: accountViews(credentials, disabled, pool),
     regions: options.regions.map(view => regionView(view, signedInRegions.has(view.region))),
     controlKey: options.controlKey,
+    ...(pool === undefined ? {} : { pool }),
   }
 }
 
@@ -208,5 +232,5 @@ export function registerWorkBuddyStatusRoute(ctx: Context, deps: WorkBuddyStatus
     return () => {
       dispose()
     }
-  }, 'dsh-workbuddy-oauth: status route')
+  }, `${LOG_PREFIX}: status route`)
 }

@@ -17,36 +17,28 @@
 import type { WorkBuddyRegion } from './region.ts'
 import type { WorkBuddyCredits, WorkBuddyEffort } from './upstream.ts'
 import type { WorkBuddyProbeValidation } from './probe-store.ts'
+import type { AccountCreditSnapshot, RoutingStrategy } from './pool-scheduler.ts'
+import type { ScopedCooldownEntry } from './scoped-cooldown.ts'
+import type { AccountHealth, PoolStateDocument } from './pool-state.ts'
+import {
+  CONTROL_KEY_HEADER,
+  CONTROL_PATH_CN,
+  CONTROL_PATH_GLOBAL,
+  STATUS_PATH,
+} from './brand.ts'
 
 export type { WorkBuddyCredits } from './upstream.ts'
+export type { AccountCreditSnapshot, RoutingStrategy } from './pool-scheduler.ts'
+export type { ScopedCooldownEntry } from './scoped-cooldown.ts'
+export type { AccountHealth, PoolStateDocument } from './pool-state.ts'
 
 /** Read-only status endpoint consumed by this plugin's browser half. */
-export const WORKBUDDY_STATUS_PATH = '/plugins/dsh-workbuddy-oauth/status'
+export const WORKBUDDY_STATUS_PATH = STATUS_PATH
 
-/**
- * State-changing control endpoint.
- *
- * Separate from the status route because it accepts writes. The status route's
- * loopback Host/Origin guard protects against a DNS-rebinding *page*, which is
- * not the same as authorizing an action — any local process can write
- * `Host: 127.0.0.1`. A route that spends the user's credit therefore also
- * requires the in-process key handed to the browser with the status document.
- *
- * **One path per region, and that is a correctness requirement, not tidiness.**
- * The two regions each own a probe store and a probe service, and
- * `webServer.register` *throws* on a duplicate path — so registering both at one
- * path would abort the second registration and, with it, that region's control
- * surface. The browser reaches the right one because the card knows which region
- * a model belongs to before it asks to probe it.
- *
- * Literal strings rather than a computed suffix: the two halves are built
- * independently, and a shared *expression* is one build-config drift away from
- * the card asking a route the host never mounted.
- */
-export const WORKBUDDY_CONTROL_PATH = '/plugins/dsh-workbuddy-oauth/control'
+export const WORKBUDDY_CONTROL_PATH = CONTROL_PATH_CN
 
 /** Control endpoint for the international region. */
-export const WORKBUDDY_AI_CONTROL_PATH = '/plugins/dsh-workbuddy-oauth/ai/control'
+export const WORKBUDDY_AI_CONTROL_PATH = CONTROL_PATH_GLOBAL
 
 /** The control path for one region. */
 export function controlPathFor(region: WorkBuddyRegion): string {
@@ -54,7 +46,7 @@ export function controlPathFor(region: WorkBuddyRegion): string {
 }
 
 /** Header carrying the in-process control key on a control request. */
-export const WORKBUDDY_CONTROL_KEY_HEADER = 'x-workbuddy-oauth-key'
+export const WORKBUDDY_CONTROL_KEY_HEADER = CONTROL_KEY_HEADER
 
 /** One signed-in account, as the card displays it. */
 export interface WorkBuddyWebAccount {
@@ -71,6 +63,20 @@ export interface WorkBuddyWebAccount {
    * signed in.
    */
   enabled: boolean
+  /** Live pool health badge (Pro). */
+  health?: AccountHealth
+  /** Cached balance & pack expiry snapshot (Pro). */
+  credits?: AccountCreditSnapshot
+  /** Active scoped cooldowns for this account (Pro). */
+  cooldowns?: readonly ScopedCooldownEntry[]
+  /** Last request timestamp for this account (Pro). */
+  lastUsedAtMs?: number
+  /** Last model served by this account (Pro). */
+  lastModelId?: string
+  requestsOk?: number
+  requestsFailed?: number
+  isPinned?: boolean
+  isLastServed?: boolean
 }
 
 /** One model as the card's model list and probe picker need it. */
@@ -182,26 +188,17 @@ export interface WorkBuddyWebStatus {
    * only, never credentials or completions.
    */
   controlKey: string
+  /** Live multi-account pool telemetry, strategy, and aggregate credits (Pro). */
+  pool?: PoolStateDocument
 }
 
 /** Result of one control action; `reason` is a short human-readable detail. */
 export interface WorkBuddyControlResult {
   state: string
   reason?: string
-  /**
-   * Authorization URL for `login-begin`.
-   *
-   * Returned to the card rather than logged host-side: the whole point of the
-   * card's sign-in flow is that the user never copies a link out of a log.
-   */
   url?: string
-  /** Login attempt id for `login-begin`, to be handed back to `login-complete`. */
   loginState?: string
-  /**
-   * Credit balance for `refresh-credits`.
-   *
-   * Returned rather than logged host-side so the card can show it immediately
-   * after a balance refresh, without a second status round-trip.
-   */
   credits?: WorkBuddyCredits
+  strategy?: RoutingStrategy
+  pinnedUid?: string | null
 }

@@ -117,17 +117,26 @@ function deps(overrides: Record<string, unknown> = {}) {
 }
 
 describe('registration', () => {
-  it('registers the four commands', () => {
+  it('registers all WorkBuddy Pro commands', () => {
     const { ctx, definitions } = fakeContext()
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
-    expect([...definitions.keys()].sort()).toEqual(['wb-account', 'wb-login', 'wb-logout', 'wb-status'])
+    expect([...definitions.keys()].sort()).toEqual([
+      'wb-account',
+      'wb-credits',
+      'wb-login',
+      'wb-logout',
+      'wb-mode',
+      'wb-status',
+      'wb-unpark',
+      'wb-use',
+    ])
   })
 
   it('returns disposers that unregister', () => {
     const { ctx, definitions } = fakeContext()
     const disposers = registerCommands(ctx, fakeLogins() as never, deps() as never)
-    expect(definitions.size).toBe(4)
+    expect(definitions.size).toBe(8)
     for (const dispose of disposers) dispose()
     expect(definitions.size).toBe(0)
   })
@@ -135,25 +144,23 @@ describe('registration', () => {
 
 describe('/wb-login', () => {
   it('rejects an unrecognized region instead of guessing', async () => {
-    // Silently defaulting would look like success while signing in to the
-    // wrong region.
     const { ctx, definitions } = fakeContext()
     const { logins, begin } = spiedLogins()
     registerCommands(ctx, logins as never, deps() as never)
 
     const result = await run(definitions, 'wb-login', 'intl')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('无法识别参数')
+    expect(result.text).toContain('Unrecognized argument')
     expect(begin).not.toHaveBeenCalled()
   })
 
-  it('defaults to the domestic region', async () => {
+  it('defaults to the global region for international users', async () => {
     const { ctx, definitions } = fakeContext()
     const { logins, begin } = spiedLogins()
     registerCommands(ctx, logins as never, deps() as never)
 
     await run(definitions, 'wb-login', '')
-    expect(begin).toHaveBeenCalledWith('cn')
+    expect(begin).toHaveBeenCalledWith('global')
   })
 
   it('honours an explicit region', async () => {
@@ -161,13 +168,11 @@ describe('/wb-login', () => {
     const { logins, begin } = spiedLogins()
     registerCommands(ctx, logins as never, deps() as never)
 
-    await run(definitions, 'wb-login', 'global')
-    expect(begin).toHaveBeenCalledWith('global')
+    await run(definitions, 'wb-login', 'cn')
+    expect(begin).toHaveBeenCalledWith('cn')
   })
 
   it('returns the link as text when no UI service exists', async () => {
-    // Headless and ACP profiles have no asker; the command must still tell the
-    // user what to open rather than failing.
     const { ctx, definitions } = fakeContext()
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
@@ -189,7 +194,7 @@ describe('/wb-login', () => {
     const result = await run(definitions, 'wb-login')
     expect(result.kind).toBe('error')
     expect(result.text).toContain('ECONNREFUSED')
-    expect(result.text).toContain('copilot.tencent.com')
+    expect(result.text).toContain('www.workbuddy.ai')
   })
 
   it('treats a dismissed prompt as a cancel rather than a failure', async () => {
@@ -201,21 +206,18 @@ describe('/wb-login', () => {
 
     const result = await run(definitions, 'wb-login')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('已取消')
+    expect(result.text).toContain('cancelled')
   })
 
   it('shows the authorization link in the prompt detail', async () => {
     const { ctx, definitions } = fakeContext()
-    // Typed parameter so `mock.calls` carries the request shape we assert on.
     const ask = vi.fn(async (_request: Parameters<UserQuestionsService['ask']>[0]) => ({
-      answers: [{ id: 'workbuddy-authorize', selected: ['已完成授权，继续'] }],
+      answers: [{ id: 'workbuddy-authorize', selected: ['Authorized, continue'] }],
     }))
     registerCommands(ctx, fakeLogins() as never, deps({ userQuestions: { ask } }) as never)
 
     await run(definitions, 'wb-login')
     const request = ask.mock.calls[0]?.[0]
-    // The link must be inside the prompt, so the user never copies a URL from
-    // scrollback and re-runs the command.
     expect(request?.questions[0]?.detail).toContain('https://auth.example/1')
   })
 
@@ -224,11 +226,11 @@ describe('/wb-login', () => {
     let attempt = 0
     const complete = vi.fn(async () => {
       attempt += 1
-      if (attempt < 2) throw new LoginPendingError('还没点完')
+      if (attempt < 2) throw new LoginPendingError('still waiting')
       return { uid: 'uid-1', label: '号一' }
     })
     const userQuestions: UserQuestionsService = {
-      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['已完成授权，继续'] }] })),
+      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['Authorized, continue'] }] })),
     }
     await writeCredential(credential('uid-1'))
     registerCommands(ctx, fakeLogins() as never, deps({ complete, userQuestions }) as never)
@@ -236,44 +238,41 @@ describe('/wb-login', () => {
     const result = await run(definitions, 'wb-login')
     expect(result.kind).toBe('success')
     expect(complete).toHaveBeenCalledTimes(2)
-    expect(result.text).toContain('登录成功')
+    expect(result.text).toContain('Signed in')
   })
 
   it('stops retrying when the failure is not a pending authorization', async () => {
     const { ctx, definitions } = fakeContext()
     const complete = vi.fn(async () => {
-      throw new Error('上游 500')
+      throw new Error('Upstream 500')
     })
     const userQuestions: UserQuestionsService = {
-      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['已完成授权，继续'] }] })),
+      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['Authorized, continue'] }] })),
     }
     registerCommands(ctx, fakeLogins() as never, deps({ complete, userQuestions }) as never)
 
     const result = await run(definitions, 'wb-login')
-    // Retrying a hard failure would only delay the report.
     expect(complete).toHaveBeenCalledTimes(1)
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('上游 500')
+    expect(result.text).toContain('Upstream 500')
   })
 
   it('tells the user to re-run after an expired state', async () => {
     const { ctx, definitions } = fakeContext()
     const complete = vi.fn(async () => {
-      throw new LoginExpiredError('登录窗口已超时。')
+      throw new LoginExpiredError('Login window timed out.')
     })
     const userQuestions: UserQuestionsService = {
-      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['已完成授权，继续'] }] })),
+      ask: vi.fn(async () => ({ answers: [{ id: 'x', selected: ['Authorized, continue'] }] })),
     }
     registerCommands(ctx, fakeLogins() as never, deps({ complete, userQuestions }) as never)
 
     const result = await run(definitions, 'wb-login')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('重新执行 /wb-login')
+    expect(result.text).toContain('re-run /wb-login')
   })
 
   it('degrades to text when the asker refuses the caller', async () => {
-    // A sub-agent has no human answerer and `ask` throws; that must not be
-    // reported as a broken sign-in.
     const { ctx, definitions } = fakeContext()
     const ask = vi.fn(async () => {
       throw new Error('DELEGATED_CALLER')
@@ -283,7 +282,7 @@ describe('/wb-login', () => {
     const result = await run(definitions, 'wb-login')
     expect(result.kind).toBe('error')
     expect(result.text).toContain('https://auth.example/1')
-    expect(result.text).toContain('无法弹出确认框')
+    expect(result.text).toContain('Interactive prompt is unavailable')
   })
 })
 
@@ -294,19 +293,19 @@ describe('/wb-status', () => {
 
     const result = await run(definitions, 'wb-status')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('没有已登录的账号')
+    expect(result.text).toContain('No accounts signed in')
   })
 
   it('lists stored accounts with their region and expiry', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('uid-a', { nickname: '号一' }))
+    await writeCredential(credential('uid-a', { nickname: 'Alice' }))
     await writeCredential(credential('uid-b', { region: 'global', domain: 'www.workbuddy.ai' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
     const result = await run(definitions, 'wb-status')
-    expect(result.text).toContain('号一')
-    expect(result.text).toContain('国内版')
-    expect(result.text).toContain('国际版')
+    expect(result.text).toContain('Alice')
+    expect(result.text).toContain('China')
+    expect(result.text).toContain('Global')
   })
 })
 
@@ -317,21 +316,20 @@ describe('/wb-logout', () => {
 
     const result = await run(definitions, 'wb-logout')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('没有已登录的账号')
+    expect(result.text).toContain('No accounts signed in')
   })
 
   it('removes the only account without requiring a selector', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('uid-a', { nickname: '号一' }))
+    await writeCredential(credential('uid-a', { nickname: 'Alice' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
     const result = await run(definitions, 'wb-logout')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('已退出')
+    expect(result.text).toContain('Signed out')
   })
 
   it('refuses to guess when several accounts exist', async () => {
-    // Deleting the wrong credential is not recoverable by re-running.
     const { ctx, definitions } = fakeContext()
     await writeCredential(credential('uid-a'))
     await writeCredential(credential('uid-b'))
@@ -339,18 +337,18 @@ describe('/wb-logout', () => {
 
     const result = await run(definitions, 'wb-logout')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('请指定要退出的 uid 前缀')
+    expect(result.text).toContain('specify a uid prefix')
   })
 
   it('matches by uid prefix', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('abc-111', { nickname: '甲' }))
-    await writeCredential(credential('xyz-222', { nickname: '乙' }))
+    await writeCredential(credential('abc-111', { nickname: 'Alice' }))
+    await writeCredential(credential('xyz-222', { nickname: 'Bob' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
     const result = await run(definitions, 'wb-logout', 'abc')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('甲')
+    expect(result.text).toContain('Alice')
   })
 
   it('reports an unmatched selector', async () => {
@@ -360,7 +358,7 @@ describe('/wb-logout', () => {
 
     const result = await run(definitions, 'wb-logout', 'zzz')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('没有匹配')
+    expect(result.text).toContain('No account matching')
   })
 })
 
@@ -371,49 +369,49 @@ describe('renderAccounts', () => {
 
   it('marks an expired token as auto-refreshable rather than broken', () => {
     const text = renderAccounts([credential('uid-a', { expiresAtMs: Date.now() - 1 })])
-    expect(text).toContain('已过期')
-    expect(text).toContain('自动刷新')
+    expect(text).toContain('expired')
+    expect(text).toContain('auto-refreshes')
   })
 
   it('marks a disabled account', () => {
-    const text = renderAccounts([credential('uid-a', { nickname: '号一' })], new Set(['uid-a']))
-    expect(text).toContain('已停用')
+    const text = renderAccounts([credential('uid-a', { nickname: 'Alice' })], new Set(['uid-a']))
+    expect(text).toContain('disabled')
   })
 })
 
 describe('/wb-account', () => {
   it('lists accounts with no argument', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('uid-a', { nickname: '号一' }))
-    await writeCredential(credential('uid-b', { nickname: '号二' }))
+    await writeCredential(credential('uid-a', { nickname: 'Alice' }))
+    await writeCredential(credential('uid-b', { nickname: 'Bob' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
     const result = await run(definitions, 'wb-account')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('号一')
-    expect(result.text).toContain('号二')
+    expect(result.text).toContain('Alice')
+    expect(result.text).toContain('Bob')
   })
 
   it('disables an account and marks it in the list', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('uid-a', { nickname: '号一' }))
+    await writeCredential(credential('uid-a', { nickname: 'Alice' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
 
     const result = await run(definitions, 'wb-account', 'disable uid-a')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('已停用')
-    expect(result.text).toContain('号一')
+    expect(result.text).toContain('Disabled')
+    expect(result.text).toContain('Alice')
   })
 
   it('re-enables a disabled account', async () => {
     const { ctx, definitions } = fakeContext()
-    await writeCredential(credential('uid-a', { nickname: '号一' }))
+    await writeCredential(credential('uid-a', { nickname: 'Alice' }))
     registerCommands(ctx, fakeLogins() as never, deps() as never)
     await run(definitions, 'wb-account', 'disable uid-a')
 
     const result = await run(definitions, 'wb-account', 'enable uid-a')
     expect(result.kind).toBe('success')
-    expect(result.text).toContain('已启用')
+    expect(result.text).toContain('Enabled')
   })
 
   it('rejects an unrecognized verb', async () => {
@@ -422,7 +420,7 @@ describe('/wb-account', () => {
 
     const result = await run(definitions, 'wb-account', 'freeze uid-a')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('无法识别动作')
+    expect(result.text).toContain('Unknown action')
   })
 
   it('refuses to guess the target among several accounts', async () => {
@@ -433,7 +431,7 @@ describe('/wb-account', () => {
 
     const result = await run(definitions, 'wb-account', 'disable')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('请指定要操作的 uid 前缀')
+    expect(result.text).toContain('specify a uid prefix')
   })
 
   it('reports an unmatched selector', async () => {
@@ -443,6 +441,6 @@ describe('/wb-account', () => {
 
     const result = await run(definitions, 'wb-account', 'disable zzz')
     expect(result.kind).toBe('error')
-    expect(result.text).toContain('没有匹配')
+    expect(result.text).toContain('No account matching')
   })
 })

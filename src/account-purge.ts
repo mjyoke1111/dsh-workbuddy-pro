@@ -21,6 +21,7 @@
 
 import { deleteCredential } from './credentials.ts'
 import { clearCooldown } from './cooldown-state.ts'
+import { clearScopedCooldowns } from './scoped-cooldown.ts'
 import { forgetAccount } from './account-state.ts'
 import { removeLegacyTaskState } from './legacy-task-state.ts'
 
@@ -75,7 +76,7 @@ export async function purgeAccount(
 ): Promise<AccountPurgeResult> {
   // First: the secret itself. Everything below is derived state.
   const credentialRemoved = await deleteCredential(uid)
-  const cooldownCleared = await clearCooldown(uid)
+  const cooldownCleared = (await clearCooldown(uid)) || (await clearScopedCooldowns(uid)) > 0
   const enableStateForgotten = await forgetAccount(uid)
   // Whole-file, not per-uid: the writer no longer exists, so anything left in it
   // is stale. See ./legacy-task-state.ts.

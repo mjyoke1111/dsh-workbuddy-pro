@@ -1,6 +1,5 @@
-# Register the WorkBuddy provider. Unlike dsh-workbuddy-connect, this plugin
-# does NOT read the WorkBuddy desktop app's credentials: sign-in happens through
-# an OAuth device-code flow owned by this plugin.
+# Register the WorkBuddy Pro provider (smart multi-account pool, credit &
+# expiry-aware routing, scoped cooldowns, and native DSH-Go console).
 - insert:
-    - id: llm-workbuddy-oauth
-      name: dsh-workbuddy-oauth
+    - id: llm-workbuddy-pro
+      name: dsh-workbuddy-pro
