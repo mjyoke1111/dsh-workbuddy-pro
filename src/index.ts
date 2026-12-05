@@ -492,6 +492,9 @@ export function apply(ctx: Context, config: Config): void {
       ...(poolConfig.defaultRegion === undefined ? {} : { defaultRegion: poolConfig.defaultRegion }),
       stableConversationId: poolConfig.stableConversationId,
       showComposerButton: poolConfig.showComposerButton,
+      ...(poolConfig.panelLayout === undefined ? {} : { panelLayout: poolConfig.panelLayout }),
+      ...(poolConfig.panelAccent === undefined ? {} : { panelAccent: poolConfig.panelAccent }),
+      ...(poolConfig.showCreditChart === undefined ? {} : { showCreditChart: poolConfig.showCreditChart }),
       ...(lastServed === undefined ? {} : { lastServed }),
       summary: summarizePool(accounts, nowMs),
       accounts,
@@ -829,6 +832,15 @@ export function apply(ctx: Context, config: Config): void {
     await rebuildPoolState(true)
   }
 
+  const applyPanelPrefs = async (patch: {
+    panelLayout?: 'tabs' | 'compact'
+    panelAccent?: 'indigo' | 'app' | 'violet' | 'blue' | 'teal' | 'amber' | 'pink'
+    showCreditChart?: boolean
+  }): Promise<void> => {
+    poolConfig = await updatePoolConfig(patch)
+    await rebuildPoolState(true)
+  }
+
   /**
    * Complete a sign-in: redeem the authorization, persist the credential,
    * refresh catalogs, and immediately sync the new account's credit balance.
@@ -920,6 +932,12 @@ export function apply(ctx: Context, config: Config): void {
     getLocale: resolvedLocale,
     getShowComposerButton: () => poolConfig.showComposerButton,
     setShowComposerButton: applyShowComposerButton,
+    getPanelPrefs: () => ({
+      panelLayout: poolConfig.panelLayout ?? 'tabs',
+      panelAccent: poolConfig.panelAccent ?? 'indigo',
+      showCreditChart: poolConfig.showCreditChart ?? true,
+    }),
+    setPanelPrefs: applyPanelPrefs,
     subscribe: (listener) => {
       poolListeners.add(listener)
       return () => { poolListeners.delete(listener) }

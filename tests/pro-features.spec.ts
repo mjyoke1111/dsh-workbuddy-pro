@@ -305,9 +305,15 @@ describe('DSH-Go native console panel', () => {
     const view = buildDshGoView(pool, now)
     const snap = buildDshGoSnapshot(pool, now)
     expect(view['v']).toBe(2)
+    expect(view['accent']).toBe('indigo')
     expect(JSON.stringify(view).length).toBeLessThan(32_768)
     expect(JSON.stringify(snap).length).toBeLessThan(32_768)
     expect(snap['poolBadge']).toBe('1 READY')
+
+    const compactView = buildDshGoView(pool, now, 'en', { panelLayout: 'compact', panelAccent: 'violet', showCreditChart: false })
+    expect(compactView['v']).toBe(2)
+    expect(compactView['accent']).toBe('violet')
+    expect(JSON.stringify(compactView).length).toBeLessThan(32_768)
   })
 
   it('registers via ctx.inject(["dshGo"]) and wires panel actions cleanly', async () => {
