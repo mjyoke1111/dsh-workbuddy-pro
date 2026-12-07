@@ -5,6 +5,16 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      dsh-packages:
+        patterns:
+          - "@deepseek-ai/dsh-*"
+    ignore:
+      # DSH 0.2.x client UI host runs on React 18 (^18.2.0)
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
