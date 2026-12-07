@@ -3,7 +3,7 @@ name: Auto-Sync Upstream
 on:
   schedule:
     # Check molly-ovo/dsh-workbuddy-oauth every 6 hours
-    - cron: '0 */6 * * *'
+    - cron: '0 6 * * 1' # weekly (UTC)
   workflow_dispatch:
 
 permissions:
