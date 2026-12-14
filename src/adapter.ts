@@ -44,6 +44,9 @@ const REQUEST_IMAGE_BUDGETS = {
   // the core's config schema fill them in.
   maxRequestImages: 50,
   imageOffloadCountQuantum: 10,
+  // Required by ResolvedPiAiProviderProfile since DSH 0.3.0-rc.2: the adapter
+  // divides maxRequestImageBytes by this count to compute per-image maxImageBytes.
+  requestImageBudgetCount: 20,
 } as const
 
 /**
