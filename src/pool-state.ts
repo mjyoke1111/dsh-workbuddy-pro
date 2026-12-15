@@ -310,6 +310,55 @@ export async function readPoolConfig(): Promise<PoolConfig> {
 }
 
 /** Patch and persist pool preferences atomically. */
+async function readPoolConfigAtPath(path: string): Promise<PoolConfig> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch {
+    return { ...DEFAULT_POOL_CONFIG }
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ...DEFAULT_POOL_CONFIG }
+    }
+    const obj = parsed as Record<string, unknown>
+    const strategy = isRoutingStrategy(obj['strategy']) ? obj['strategy'] : DEFAULT_POOL_CONFIG.strategy
+    const pinnedUid = typeof obj['pinnedUid'] === 'string' && obj['pinnedUid'].trim() !== ''
+      ? obj['pinnedUid'].trim()
+      : undefined
+    const defaultRegion = obj['defaultRegion'] === 'cn' || obj['defaultRegion'] === 'global'
+      ? obj['defaultRegion']
+      : undefined
+    const stableConversationId = typeof obj['stableConversationId'] === 'boolean'
+      ? obj['stableConversationId']
+      : DEFAULT_POOL_CONFIG.stableConversationId
+    const showComposerButton = typeof obj['showComposerButton'] === 'boolean'
+      ? obj['showComposerButton']
+      : DEFAULT_POOL_CONFIG.showComposerButton
+    const lastConfigShowComposerButton = typeof obj['lastConfigShowComposerButton'] === 'boolean'
+      ? obj['lastConfigShowComposerButton']
+      : undefined
+    const panelLayout = isWbPanelLayout(obj['panelLayout']) ? obj['panelLayout'] : undefined
+    const panelAccent = isWbPanelAccent(obj['panelAccent']) ? obj['panelAccent'] : undefined
+    const showCreditChart = typeof obj['showCreditChart'] === 'boolean' ? obj['showCreditChart'] : undefined
+    return {
+      version: CONFIG_VERSION,
+      strategy,
+      ...(pinnedUid === undefined ? {} : { pinnedUid }),
+      ...(defaultRegion === undefined ? {} : { defaultRegion }),
+      stableConversationId,
+      showComposerButton,
+      ...(lastConfigShowComposerButton === undefined ? {} : { lastConfigShowComposerButton }),
+      ...(panelLayout === undefined ? {} : { panelLayout }),
+      ...(panelAccent === undefined ? {} : { panelAccent }),
+      ...(showCreditChart === undefined ? {} : { showCreditChart }),
+    }
+  } catch {
+    return { ...DEFAULT_POOL_CONFIG }
+  }
+}
+
 export async function updatePoolConfig(
   patch: Partial<{
     strategy: RoutingStrategy
@@ -325,33 +374,33 @@ export async function updatePoolConfig(
 ): Promise<PoolConfig> {
   const path = poolConfigPath()
   const dir = stateFilePath('.')
-  const current = await readPoolConfig()
-  const next: PoolConfig = {
-    version: CONFIG_VERSION,
-    strategy: patch.strategy ?? current.strategy,
-    stableConversationId: patch.stableConversationId ?? current.stableConversationId,
-    showComposerButton: patch.showComposerButton ?? current.showComposerButton,
-  }
-  const nextPin = patch.pinnedUid === undefined ? current.pinnedUid : (patch.pinnedUid ?? undefined)
-  if (nextPin !== undefined && nextPin !== '') next.pinnedUid = nextPin
-  const nextRegion = patch.defaultRegion === undefined ? current.defaultRegion : (patch.defaultRegion ?? undefined)
-  if (nextRegion !== undefined) next.defaultRegion = nextRegion
-  const nextLastCfg = patch.lastConfigShowComposerButton === undefined
-    ? current.lastConfigShowComposerButton
-    : patch.lastConfigShowComposerButton
-  if (nextLastCfg !== undefined) next.lastConfigShowComposerButton = nextLastCfg
-  const nextLayout = patch.panelLayout ?? current.panelLayout
-  if (nextLayout !== undefined) next.panelLayout = nextLayout
-  const nextAccent = patch.panelAccent ?? current.panelAccent
-  if (nextAccent !== undefined) next.panelAccent = nextAccent
-  const nextChart = patch.showCreditChart ?? current.showCreditChart
-  if (nextChart !== undefined) next.showCreditChart = nextChart
-
   await mkdir(dir, { recursive: true })
-  await withFileLock(path, () =>
-    writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 }),
-  )
-  return next
+  return withFileLock(path, async () => {
+    const current = await readPoolConfigAtPath(path)
+    const next: PoolConfig = {
+      version: CONFIG_VERSION,
+      strategy: patch.strategy ?? current.strategy,
+      stableConversationId: patch.stableConversationId ?? current.stableConversationId,
+      showComposerButton: patch.showComposerButton ?? current.showComposerButton,
+    }
+    const nextPin = patch.pinnedUid === undefined ? current.pinnedUid : (patch.pinnedUid ?? undefined)
+    if (nextPin !== undefined && nextPin !== '') next.pinnedUid = nextPin
+    const nextRegion = patch.defaultRegion === undefined ? current.defaultRegion : (patch.defaultRegion ?? undefined)
+    if (nextRegion !== undefined) next.defaultRegion = nextRegion
+    const nextLastCfg = patch.lastConfigShowComposerButton === undefined
+      ? current.lastConfigShowComposerButton
+      : patch.lastConfigShowComposerButton
+    if (nextLastCfg !== undefined) next.lastConfigShowComposerButton = nextLastCfg
+    const nextLayout = patch.panelLayout ?? current.panelLayout
+    if (nextLayout !== undefined) next.panelLayout = nextLayout
+    const nextAccent = patch.panelAccent ?? current.panelAccent
+    if (nextAccent !== undefined) next.panelAccent = nextAccent
+    const nextChart = patch.showCreditChart ?? current.showCreditChart
+    if (nextChart !== undefined) next.showCreditChart = nextChart
+
+    await writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+    return next
+  })
 }
 
 /** Persist the live pool read-model snapshot atomically (for DSH-Go & external tools). */

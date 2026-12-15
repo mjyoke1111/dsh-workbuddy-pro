@@ -107,24 +107,40 @@ export function awaitCooldownWrites(): Promise<unknown> {
  * called fire-and-forget, so its later awaits routinely outlive the environment
  * (and `DSH_HOME`) it was called under.
  */
+async function readCooldownsAtPath(path: string, now: number): Promise<Map<string, number>> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch {
+    return new Map()
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (!isCooldownDocument(parsed)) return new Map()
+    return new Map(Object.entries(parsed.cooldowns).filter(([, until]) => until > now))
+  } catch {
+    return new Map()
+  }
+}
+
 export async function writeCooldown(uid: string, untilMs: number, now: number = Date.now()): Promise<void> {
   const path = cooldownPath()
   const dir = stateFilePath('.')
   const task = (async (): Promise<void> => {
-    const current = await readCooldowns(now)
-    if (current.get(uid) === untilMs) return
-    current.set(uid, untilMs)
-    const document: CooldownDocument = {
-      version: FORMAT_VERSION,
-      cooldowns: Object.fromEntries([...current].sort(([a], [b]) => a.localeCompare(b))),
-    }
     await mkdir(dir, { recursive: true })
-    await withFileLock(path, () =>
-      writeFileAtomic(path, `${JSON.stringify(document, null, 2)}\n`, {
+    await withFileLock(path, async () => {
+      const current = await readCooldownsAtPath(path, now)
+      if (current.get(uid) === untilMs) return
+      current.set(uid, untilMs)
+      const document: CooldownDocument = {
+        version: FORMAT_VERSION,
+        cooldowns: Object.fromEntries([...current].sort(([a], [b]) => a.localeCompare(b))),
+      }
+      await writeFileAtomic(path, `${JSON.stringify(document, null, 2)}\n`, {
         mode: 0o600,
         dirMode: 0o700,
-      }),
-    )
+      })
+    })
   })()
   pendingWrites.add(task)
   void task.catch(() => {}).finally(() => { pendingWrites.delete(task) })
@@ -144,17 +160,17 @@ export async function writeCooldown(uid: string, untilMs: number, now: number = 
 export async function clearCooldown(uid: string, now: number = Date.now()): Promise<boolean> {
   const path = cooldownPath()
   const dir = stateFilePath('.')
-  const current = await readCooldowns(now)
-  if (!current.delete(uid)) return false
-  const document: CooldownDocument = {
-    version: FORMAT_VERSION,
-    cooldowns: Object.fromEntries([...current].sort(([a], [b]) => a.localeCompare(b))),
-  }
   await mkdir(dir, { recursive: true })
-  await withFileLock(path, () =>
-    writeFileAtomic(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 }),
-  )
-  return true
+  return withFileLock(path, async () => {
+    const current = await readCooldownsAtPath(path, now)
+    if (!current.delete(uid)) return false
+    const document: CooldownDocument = {
+      version: FORMAT_VERSION,
+      cooldowns: Object.fromEntries([...current].sort(([a], [b]) => a.localeCompare(b))),
+    }
+    await writeFileAtomic(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+    return true
+  })
 }
 
 /**

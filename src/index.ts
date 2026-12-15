@@ -79,6 +79,24 @@ import { registerDshGoPanel } from './dshgo-panel.ts'
 import { resolveHostLocale, type HostLocale } from './i18n.ts'
 
 export { PLUGIN_VERSION } from './version.ts'
+export {
+  CREDIT_FLAG_MEASURED,
+  CREDIT_FLAG_UNLIMITED,
+  HEALTH_CODE,
+  aggregatePoolQuotaFast,
+  aggregatePoolQuotaJs,
+  createSseDoneTracker,
+  isNativeAccelActive,
+  parseSseTelemetry,
+  parseSseTelemetryJs,
+  resetNativeAccelCache,
+  scoreCandidatesFast,
+  scoreCandidatesJs,
+  type NativeQuotaInput,
+  type NativeScoreInput,
+  type NativeScoreOutput,
+  type SseTelemetrySummary,
+} from './native-accel.ts'
 export { deriveId, deviceHeaders, requestId } from './fingerprint.ts'
 export {
   credentialFromLogin,
@@ -461,6 +479,11 @@ export function apply(ctx: Context, config: Config): void {
       listCredentials().catch(() => [] as readonly WorkBuddyCredential[]),
       disabledUids().catch(() => new Set<string>()),
     ])
+    // Prune telemetry map against live credentials so logged-out/purged accounts never leak memory.
+    const liveUids = new Set(credentials.map((c) => c.uid))
+    for (const uid of accountStats.keys()) {
+      if (!liveUids.has(uid)) accountStats.delete(uid)
+    }
     const accounts: PoolAccountSnapshot[] = credentials.map((cred) => {
       const rt = runtimeForRegion(cred.region)
       const credits = rt.store.getCreditSnapshot?.(cred.uid)

@@ -217,16 +217,33 @@ export async function readScopedCooldowns(now: number = Date.now()): Promise<Map
   }
 }
 
-async function persistMap(path: string, dir: string, map: Map<string, ScopedCooldownEntry>): Promise<void> {
-  const entries = [...map.values()].sort((a, b) => scopedCooldownKey(a).localeCompare(scopedCooldownKey(b)))
-  const doc: ScopedCooldownDocument = { version: FORMAT_VERSION, entries }
-  await mkdir(dir, { recursive: true })
-  await withFileLock(path, () =>
-    writeFileAtomic(path, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 }),
-  )
+async function readScopedCooldownsAtPath(path: string, now: number): Promise<Map<string, ScopedCooldownEntry>> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch {
+    return new Map()
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (!isDocument(parsed)) return new Map()
+    const map = new Map<string, ScopedCooldownEntry>()
+    for (const entry of parsed.entries) {
+      if (entry.untilMs > now) map.set(scopedCooldownKey(entry), entry)
+    }
+    return map
+  } catch {
+    return new Map()
+  }
 }
 
-/** Merge one scoped cooldown entry into disk state atomically. */
+async function persistMapUnlocked(path: string, map: Map<string, ScopedCooldownEntry>): Promise<void> {
+  const entries = [...map.values()].sort((a, b) => scopedCooldownKey(a).localeCompare(scopedCooldownKey(b)))
+  const doc: ScopedCooldownDocument = { version: FORMAT_VERSION, entries }
+  await writeFileAtomic(path, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+}
+
+/** Merge one scoped cooldown entry into disk state atomically (full RMW under file lock). */
 export async function writeScopedCooldown(
   entry: ScopedCooldownEntry,
   now: number = Date.now(),
@@ -234,33 +251,39 @@ export async function writeScopedCooldown(
   const path = scopedCooldownPath()
   const dir = stateFilePath('.')
   const task = (async (): Promise<void> => {
-    const current = await readScopedCooldowns(now)
-    current.set(scopedCooldownKey(entry), entry)
-    await persistMap(path, dir, current)
+    await mkdir(dir, { recursive: true })
+    await withFileLock(path, async () => {
+      const current = await readScopedCooldownsAtPath(path, now)
+      current.set(scopedCooldownKey(entry), entry)
+      await persistMapUnlocked(path, current)
+    })
   })()
   pendingScopedWrites.add(task)
   void task.catch(() => {}).finally(() => { pendingScopedWrites.delete(task) })
   return task
 }
 
-/** Remove all scoped cooldowns for one uid (or all uids when omitted). */
+/** Remove all scoped cooldowns for one uid (or all uids when omitted) under file lock. */
 export async function clearScopedCooldowns(uid?: string, now: number = Date.now()): Promise<number> {
   const path = scopedCooldownPath()
   const dir = stateFilePath('.')
-  const current = await readScopedCooldowns(now)
-  let removed = 0
-  if (uid === undefined) {
-    removed = current.size
-    current.clear()
-  } else {
-    for (const [key, entry] of current) {
-      if (entry.uid === uid) {
-        current.delete(key)
-        removed += 1
+  await mkdir(dir, { recursive: true })
+  return withFileLock(path, async () => {
+    const current = await readScopedCooldownsAtPath(path, now)
+    let removed = 0
+    if (uid === undefined) {
+      removed = current.size
+      current.clear()
+    } else {
+      for (const [key, entry] of current) {
+        if (entry.uid === uid) {
+          current.delete(key)
+          removed += 1
+        }
       }
     }
-  }
-  if (removed === 0) return 0
-  await persistMap(path, dir, current)
-  return removed
+    if (removed === 0) return 0
+    await persistMapUnlocked(path, current)
+    return removed
+  })
 }

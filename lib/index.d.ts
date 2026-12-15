@@ -250,6 +250,332 @@ declare function displayNameOf(credential: WorkBuddyCredential): string;
 /** Version of this plugin, as published in package.json. */
 declare const PLUGIN_VERSION: string;
 //#endregion
+//#region src/scoped-cooldown.d.ts
+/**
+ * Typed, scoped cooldown tracking for multi-account pools.
+ *
+ * Upstream `dsh-workbuddy-oauth` stores a single flat `uid → untilMs` map.
+ * That collapses three distinct failure domains into one:
+ *
+ * - `hard_credit` (429 / 14018) means the account has no paid credits, yet
+ *   free models (`x0.00`, e.g. `hy4flash-free`) still answer 200 OK.
+ * - `soft_rate` (429 / 6004 with `resetAt`) is a per-model window; other
+ *   models on the same account remain usable.
+ * - `account_restricted` (403 / 11140) and dead sessions (401) affect the
+ *   whole account across every model.
+ *
+ * Scoped cooldowns keep free models alive on zero-credit accounts, prevent
+ * a free-model daily window from blocking paid models, and carry the failure
+ * kind & detail so the UI and `/wb-status` can explain *why* an account is
+ * parked.
+ *
+ * @module dsh-workbuddy-pro/scoped-cooldown
+ */
+/** Cooldown blast radius. */
+type CooldownScope = 'account' | 'paid' | 'model';
+/** Failure classes that may park an account or model. */
+type CooldownReasonKind = 'hard_credit' | 'soft_rate' | 'server' | 'account_restricted' | 'session_dead';
+/** One active scoped cooldown record. */
+interface ScopedCooldownEntry {
+  uid: string;
+  scope: CooldownScope;
+  /** Set when `scope === 'model'`. */
+  modelId?: string;
+  kind: CooldownReasonKind;
+  untilMs: number;
+  updatedAtMs: number;
+  /** Short human-readable note (never raw prompt/user data). */
+  detail?: string;
+}
+/** Request shape consulted when checking whether a cooldown blocks an account. */
+interface CooldownCheckRequest {
+  modelId?: string;
+  /** True when the requested model costs `x0.00` credits (e.g. `hy4flash-free`). */
+  isFreeModel?: boolean;
+}
+/** Map a failure kind and optional model id to its proper cooldown scope. */
+declare function scopeForKind(kind: CooldownReasonKind, modelId?: string): {
+  scope: CooldownScope;
+  modelId?: string;
+};
+/** Whether `uid` is blocked from serving `request` at `now`. */
+declare function isBlockedForRequest(entries: Iterable<ScopedCooldownEntry>, uid: string, request?: CooldownCheckRequest, now?: number): boolean;
+/**
+ * Earliest recovery timestamp when EVERY candidate uid is blocked for
+ * `request`, or `undefined` when at least one candidate is ready now.
+ */
+declare function earliestReadyAtForRequest(uids: readonly string[], entries: Iterable<ScopedCooldownEntry>, request?: CooldownCheckRequest, now?: number): number | undefined;
+/** Resolves when every fire-and-forget scoped cooldown write has settled. */
+declare function awaitScopedCooldownWrites(): Promise<unknown>;
+/** Read unexpired scoped cooldowns keyed by {@link scopedCooldownKey}. */
+declare function readScopedCooldowns(now?: number): Promise<Map<string, ScopedCooldownEntry>>;
+/** Merge one scoped cooldown entry into disk state atomically (full RMW under file lock). */
+declare function writeScopedCooldown(entry: ScopedCooldownEntry, now?: number): Promise<void>;
+/** Remove all scoped cooldowns for one uid (or all uids when omitted) under file lock. */
+declare function clearScopedCooldowns(uid?: string, now?: number): Promise<number>;
+//#endregion
+//#region src/pool-scheduler.d.ts
+/** Supported automatic pool routing strategies. */
+type RoutingStrategy = 'expire-first' | 'sequential' | 'most-credits' | 'round-robin';
+/** Ordered list of all valid strategies (for CLI/UI validation and display). */
+declare const ALL_ROUTING_STRATEGIES: readonly RoutingStrategy[];
+/** Type guard for user-supplied routing strategy values. */
+declare function isRoutingStrategy(value: unknown): value is RoutingStrategy;
+/** One credit package and its optional expiry timestamp. */
+interface CreditPackInfo {
+  packageName: string;
+  remain: number;
+  size: number;
+  unlimited?: true;
+  /** Epoch ms when this pack / cycle expires, when upstream provides it. */
+  expiresAtMs?: number;
+}
+/** Cached credit snapshot for one account. */
+interface AccountCreditSnapshot {
+  total: number;
+  unlimited?: true;
+  /** Earliest expiry timestamp among packs that still have `remain > 0`. */
+  soonestExpiryMs?: number;
+  packs: readonly CreditPackInfo[];
+  fetchedAtMs: number;
+}
+/** Per-request routing hints derived from the outbound chat body + catalog. */
+interface RequestRoutingContext extends CooldownCheckRequest {
+  /** Credit multiplier if known (e.g. `0` for free, `0.14`, `6.67`). */
+  creditMultiplier?: number;
+}
+/** Full input to {@link selectFromPool}. */
+interface PoolSelectionInput {
+  credentials: readonly WorkBuddyCredential[];
+  strategy: RoutingStrategy;
+  /** Explicit user pin (`/wb-use <uid>` or UI switcher). */
+  pinnedUid?: string | undefined;
+  /** Conversation-level affinity pin (`x-session-id`). */
+  sessionPinnedUid?: string | undefined;
+  /** Current ring cursor for round-robin / free-model spreading. */
+  cursor: number;
+  /** Active scoped cooldown entries (plus any legacy flat cooldowns). */
+  cooldowns: readonly ScopedCooldownEntry[];
+  /** Latest measured credit balances per uid. */
+  credits: ReadonlyMap<string, AccountCreditSnapshot>;
+  /** Model & billing context for this request. */
+  request?: RequestRoutingContext | undefined;
+  /** Current epoch milliseconds. */
+  now?: number | undefined;
+}
+/** Selection output plus why the winner was chosen (for telemetry/logging). */
+interface PoolSelectionResult {
+  credential: WorkBuddyCredential;
+  nextCursor: number;
+  reason: 'manual_pin' | 'session_affinity' | 'free_zero_credit' | 'strategy' | 'all_cooled_fallback';
+}
+/**
+ * Effective numeric credit balance for sorting:
+ * - `unlimited: true` → `Infinity` (never misclassified as zero!)
+ * - unmeasured (`undefined`) → `undefined` (optimistically usable)
+ * - measured finite → `Math.max(0, total)`
+ */
+declare function effectiveCreditValue(snapshot: AccountCreditSnapshot | undefined): number | undefined;
+/** Build an {@link AccountCreditSnapshot} from raw packs + flags. */
+declare function buildCreditSnapshot(input: {
+  total: number;
+  unlimited?: true;
+  accounts: readonly CreditPackInfo[];
+}, fetchedAtMs?: number): AccountCreditSnapshot;
+/**
+ * Select the best account to serve one request given strategy, pins, scoped
+ * cooldowns, and credit snapshots.
+ */
+declare function selectFromPool(input: PoolSelectionInput): PoolSelectionResult | undefined;
+//#endregion
+//#region src/pool-state.d.ts
+declare const CONFIG_VERSION = 1;
+declare const STATE_VERSION = 1;
+/** High-level health badge for one account. */
+type AccountHealth = 'ready' | 'low' | 'empty' | 'cooling' | 'restricted' | 'session_dead' | 'disabled';
+/** Layout style for the native DSH-Go mobile console. */
+type WbPanelLayout = 'tabs' | 'compact';
+/** Brand accent color options for the native DSH-Go mobile console. */
+type WbPanelAccent = 'indigo' | 'app' | 'violet' | 'blue' | 'teal' | 'amber' | 'pink';
+/** Persisted user preferences for the WorkBuddy Pro pool. */
+interface PoolConfig {
+  version: typeof CONFIG_VERSION;
+  strategy: RoutingStrategy;
+  /** Explicit pinned account uid, or `undefined` for automatic routing. */
+  pinnedUid?: string;
+  /** Preferred default region for `/wb-login` when no argument is given. */
+  defaultRegion?: WorkBuddyRegion;
+  /** Derive stable per-(uid, sessionKey) `X-Conversation-ID` across turns. */
+  stableConversationId: boolean;
+  /** Whether to show the `WB Pro` quick-launch button above the DSH-Go composer. */
+  showComposerButton: boolean;
+  /** Last `config.showComposerButton` value observed from Cordis config (for change detection). */
+  lastConfigShowComposerButton?: boolean;
+  /** Native DSH-Go console layout preference (`tabs` or `compact`). */
+  panelLayout?: WbPanelLayout;
+  /** Native DSH-Go console accent color (`indigo` default, or `app`/named colors). */
+  panelAccent?: WbPanelAccent;
+  /** Whether to display the horizontal credit-distribution bar chart in DSH-Go. */
+  showCreditChart?: boolean;
+}
+/** Last request telemetry recorded by the shim. */
+interface LastServedInfo {
+  uid: string;
+  label: string;
+  region: WorkBuddyRegion;
+  modelId: string;
+  atMs: number;
+  ok: boolean;
+  kind?: string;
+}
+/** Live per-account runtime telemetry + credit + cooldown snapshot. */
+interface PoolAccountSnapshot {
+  uid: string;
+  label: string;
+  region: WorkBuddyRegion;
+  enabled: boolean;
+  expiresAtMs: number;
+  health: AccountHealth;
+  credits?: AccountCreditSnapshot;
+  cooldowns: readonly ScopedCooldownEntry[];
+  lastUsedAtMs?: number;
+  lastModelId?: string;
+  requestsOk: number;
+  requestsFailed: number;
+  isPinned: boolean;
+  isLastServed: boolean;
+}
+/** Aggregate pool summary numbers for dashboard headers. */
+interface PoolSummarySnapshot {
+  totalAccounts: number;
+  enabledAccounts: number;
+  readyAccounts: number;
+  fundedAccounts: number;
+  usableCredits: number;
+  lockedCredits: number;
+  unlimitedAccounts: number;
+  soonestExpiryMs?: number;
+  soonestRecoveryMs?: number;
+}
+/** Full live pool snapshot written to `pool-state.json` and exposed over web status. */
+interface PoolStateDocument {
+  version: typeof STATE_VERSION;
+  updatedAtMs: number;
+  strategy: RoutingStrategy;
+  pinnedUid?: string;
+  defaultRegion?: WorkBuddyRegion;
+  stableConversationId: boolean;
+  /** Whether the `WB Pro` DSH-Go composer capsule is currently enabled. */
+  showComposerButton?: boolean;
+  /** Native DSH-Go console display preferences. */
+  panelLayout?: WbPanelLayout;
+  panelAccent?: WbPanelAccent;
+  showCreditChart?: boolean;
+  lastServed?: LastServedInfo;
+  summary: PoolSummarySnapshot;
+  accounts: readonly PoolAccountSnapshot[];
+}
+/** Compute the human-readable health state of one account. */
+declare function computeAccountHealth(input: {
+  enabled: boolean;
+  cooldowns: readonly ScopedCooldownEntry[];
+  credits?: AccountCreditSnapshot;
+  now?: number;
+}): AccountHealth;
+/** Aggregate summary statistics across all account snapshots. */
+declare function summarizePool(accounts: readonly PoolAccountSnapshot[], now?: number): PoolSummarySnapshot;
+/** Resolves when every fire-and-forget pool state write has settled. */
+declare function awaitPoolStateWrites(): Promise<unknown>;
+/** Read persisted pool preferences, falling back to safe defaults. */
+declare function readPoolConfig(): Promise<PoolConfig>;
+declare function updatePoolConfig(patch: Partial<{
+  strategy: RoutingStrategy;
+  pinnedUid: string | null;
+  defaultRegion: WorkBuddyRegion | null;
+  stableConversationId: boolean;
+  showComposerButton: boolean;
+  lastConfigShowComposerButton: boolean;
+  panelLayout: WbPanelLayout;
+  panelAccent: WbPanelAccent;
+  showCreditChart: boolean;
+}>): Promise<PoolConfig>;
+/** Persist the live pool read-model snapshot atomically (for DSH-Go & external tools). */
+declare function writePoolState(doc: PoolStateDocument): Promise<void>;
+/** Read the last persisted pool state snapshot, if available. */
+declare function readPoolState(): Promise<PoolStateDocument | undefined>;
+//#endregion
+//#region src/native-accel.d.ts
+declare const CREDIT_FLAG_MEASURED: number;
+declare const CREDIT_FLAG_UNLIMITED: number;
+interface NativeScoreInput {
+  strategy: RoutingStrategy;
+  nowMs: number;
+  cursor: number;
+  isFreeModel: boolean;
+  pinnedIdx: number;
+  sessionIdx: number;
+  expiresAtMs: Float64Array;
+  creditsTotal: Float64Array;
+  creditsFlags: Uint8Array;
+  soonestExpiryMs: Float64Array;
+  blockedUntilMs: Float64Array;
+}
+interface NativeScoreOutput {
+  winnerIdx: number;
+  nextCursor: number;
+  reason: PoolSelectionResult['reason'] | 'none';
+  readyCount: number;
+  viableCount: number;
+}
+interface SseTelemetrySummary {
+  eventCount: number;
+  dataLines: number;
+  sawDone: boolean;
+  hasError: boolean;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  reasoningTokens: number;
+  cachedTokens: number;
+  contentBytes: number;
+  reasoningBytes: number;
+  finishReason?: string;
+  modelId?: string;
+}
+interface NativeQuotaInput {
+  enabled: Uint8Array;
+  healthCode: Uint8Array;
+  creditsTotal: Float64Array;
+  creditsFlags: Uint8Array;
+  soonestExpiryMs: Float64Array;
+  soonestCooldownMs: Float64Array;
+  nowMs: number;
+}
+declare const HEALTH_CODE: Record<AccountHealth, number>;
+/** Reset cached addon state (used by parity tests). */
+declare function resetNativeAccelCache(): void;
+/** Whether the compiled Rust `wbpro-fast` N-API addon is currently active. */
+declare function isNativeAccelActive(): boolean;
+/** Pure-TS multi-account candidate scorer (fallback & parity oracle). */
+declare function scoreCandidatesJs(input: NativeScoreInput): NativeScoreOutput;
+/** Score multi-account candidates via Rust `wbpro-fast` when built, else pure-TS fallback. */
+declare function scoreCandidatesFast(input: NativeScoreInput): NativeScoreOutput;
+/** Pure-TS SSE stream telemetry parser (fallback & parity oracle). */
+declare function parseSseTelemetryJs(buf: Buffer | string): SseTelemetrySummary;
+/** Parse SSE chunk & usage telemetry via Rust `wbpro-fast` when built, else pure-TS fallback. */
+declare function parseSseTelemetry(buf: Buffer | string): SseTelemetrySummary;
+/** Pure-TS Neumaier-compensated batch quota aggregator (fallback & parity oracle). */
+declare function aggregatePoolQuotaJs(input: NativeQuotaInput): PoolSummarySnapshot;
+/** Aggregate batch pool quota stats via Rust `wbpro-fast` when built, else pure-TS fallback. */
+declare function aggregatePoolQuotaFast(input: NativeQuotaInput): PoolSummarySnapshot;
+/**
+ * O(1)-memory incremental SSE `[DONE]` detector safe across arbitrary TCP chunk splits.
+ */
+declare function createSseDoneTracker(): {
+  feed(chunk: Buffer): boolean;
+  sawDone(): boolean;
+};
+//#endregion
 //#region src/fingerprint.d.ts
 /**
  * Stable device fingerprint derivation.
@@ -373,148 +699,14 @@ interface RefreshDeps {
  * serialized under the credential file lock so a second process re-reads the
  * committed token instead of replaying a spent refresh token.
  *
+ * If a `force: true` caller arrives while a non-forced refresh is in flight, it
+ * waits for the active flight and only skips forcing if the returned credential
+ * already carries a fresher token than `staleAccessToken`.
+ *
  * @param uid - Account to refresh; its stored credential is the input.
  * @param deps - Optional fetch/clock overrides.
  */
 declare function refreshCredential(uid: string, deps?: RefreshDeps): Promise<RefreshOutcome>;
-//#endregion
-//#region src/scoped-cooldown.d.ts
-/**
- * Typed, scoped cooldown tracking for multi-account pools.
- *
- * Upstream `dsh-workbuddy-oauth` stores a single flat `uid → untilMs` map.
- * That collapses three distinct failure domains into one:
- *
- * - `hard_credit` (429 / 14018) means the account has no paid credits, yet
- *   free models (`x0.00`, e.g. `hy4flash-free`) still answer 200 OK.
- * - `soft_rate` (429 / 6004 with `resetAt`) is a per-model window; other
- *   models on the same account remain usable.
- * - `account_restricted` (403 / 11140) and dead sessions (401) affect the
- *   whole account across every model.
- *
- * Scoped cooldowns keep free models alive on zero-credit accounts, prevent
- * a free-model daily window from blocking paid models, and carry the failure
- * kind & detail so the UI and `/wb-status` can explain *why* an account is
- * parked.
- *
- * @module dsh-workbuddy-pro/scoped-cooldown
- */
-/** Cooldown blast radius. */
-type CooldownScope = 'account' | 'paid' | 'model';
-/** Failure classes that may park an account or model. */
-type CooldownReasonKind = 'hard_credit' | 'soft_rate' | 'server' | 'account_restricted' | 'session_dead';
-/** One active scoped cooldown record. */
-interface ScopedCooldownEntry {
-  uid: string;
-  scope: CooldownScope;
-  /** Set when `scope === 'model'`. */
-  modelId?: string;
-  kind: CooldownReasonKind;
-  untilMs: number;
-  updatedAtMs: number;
-  /** Short human-readable note (never raw prompt/user data). */
-  detail?: string;
-}
-/** Request shape consulted when checking whether a cooldown blocks an account. */
-interface CooldownCheckRequest {
-  modelId?: string;
-  /** True when the requested model costs `x0.00` credits (e.g. `hy4flash-free`). */
-  isFreeModel?: boolean;
-}
-/** Map a failure kind and optional model id to its proper cooldown scope. */
-declare function scopeForKind(kind: CooldownReasonKind, modelId?: string): {
-  scope: CooldownScope;
-  modelId?: string;
-};
-/** Whether `uid` is blocked from serving `request` at `now`. */
-declare function isBlockedForRequest(entries: Iterable<ScopedCooldownEntry>, uid: string, request?: CooldownCheckRequest, now?: number): boolean;
-/**
- * Earliest recovery timestamp when EVERY candidate uid is blocked for
- * `request`, or `undefined` when at least one candidate is ready now.
- */
-declare function earliestReadyAtForRequest(uids: readonly string[], entries: Iterable<ScopedCooldownEntry>, request?: CooldownCheckRequest, now?: number): number | undefined;
-/** Resolves when every fire-and-forget scoped cooldown write has settled. */
-declare function awaitScopedCooldownWrites(): Promise<unknown>;
-/** Read unexpired scoped cooldowns keyed by {@link scopedCooldownKey}. */
-declare function readScopedCooldowns(now?: number): Promise<Map<string, ScopedCooldownEntry>>;
-/** Merge one scoped cooldown entry into disk state atomically. */
-declare function writeScopedCooldown(entry: ScopedCooldownEntry, now?: number): Promise<void>;
-/** Remove all scoped cooldowns for one uid (or all uids when omitted). */
-declare function clearScopedCooldowns(uid?: string, now?: number): Promise<number>;
-//#endregion
-//#region src/pool-scheduler.d.ts
-/** Supported automatic pool routing strategies. */
-type RoutingStrategy = 'expire-first' | 'sequential' | 'most-credits' | 'round-robin';
-/** Ordered list of all valid strategies (for CLI/UI validation and display). */
-declare const ALL_ROUTING_STRATEGIES: readonly RoutingStrategy[];
-/** Type guard for user-supplied routing strategy values. */
-declare function isRoutingStrategy(value: unknown): value is RoutingStrategy;
-/** One credit package and its optional expiry timestamp. */
-interface CreditPackInfo {
-  packageName: string;
-  remain: number;
-  size: number;
-  unlimited?: true;
-  /** Epoch ms when this pack / cycle expires, when upstream provides it. */
-  expiresAtMs?: number;
-}
-/** Cached credit snapshot for one account. */
-interface AccountCreditSnapshot {
-  total: number;
-  unlimited?: true;
-  /** Earliest expiry timestamp among packs that still have `remain > 0`. */
-  soonestExpiryMs?: number;
-  packs: readonly CreditPackInfo[];
-  fetchedAtMs: number;
-}
-/** Per-request routing hints derived from the outbound chat body + catalog. */
-interface RequestRoutingContext extends CooldownCheckRequest {
-  /** Credit multiplier if known (e.g. `0` for free, `0.14`, `6.67`). */
-  creditMultiplier?: number;
-}
-/** Full input to {@link selectFromPool}. */
-interface PoolSelectionInput {
-  credentials: readonly WorkBuddyCredential[];
-  strategy: RoutingStrategy;
-  /** Explicit user pin (`/wb-use <uid>` or UI switcher). */
-  pinnedUid?: string | undefined;
-  /** Conversation-level affinity pin (`x-session-id`). */
-  sessionPinnedUid?: string | undefined;
-  /** Current ring cursor for round-robin / free-model spreading. */
-  cursor: number;
-  /** Active scoped cooldown entries (plus any legacy flat cooldowns). */
-  cooldowns: readonly ScopedCooldownEntry[];
-  /** Latest measured credit balances per uid. */
-  credits: ReadonlyMap<string, AccountCreditSnapshot>;
-  /** Model & billing context for this request. */
-  request?: RequestRoutingContext | undefined;
-  /** Current epoch milliseconds. */
-  now?: number | undefined;
-}
-/** Selection output plus why the winner was chosen (for telemetry/logging). */
-interface PoolSelectionResult {
-  credential: WorkBuddyCredential;
-  nextCursor: number;
-  reason: 'manual_pin' | 'session_affinity' | 'free_zero_credit' | 'strategy' | 'all_cooled_fallback';
-}
-/**
- * Effective numeric credit balance for sorting:
- * - `unlimited: true` → `Infinity` (never misclassified as zero!)
- * - unmeasured (`undefined`) → `undefined` (optimistically usable)
- * - measured finite → `Math.max(0, total)`
- */
-declare function effectiveCreditValue(snapshot: AccountCreditSnapshot | undefined): number | undefined;
-/** Build an {@link AccountCreditSnapshot} from raw packs + flags. */
-declare function buildCreditSnapshot(input: {
-  total: number;
-  unlimited?: true;
-  accounts: readonly CreditPackInfo[];
-}, fetchedAtMs?: number): AccountCreditSnapshot;
-/**
- * Select the best account to serve one request given strategy, pins, scoped
- * cooldowns, and credit snapshots.
- */
-declare function selectFromPool(input: PoolSelectionInput): PoolSelectionResult | undefined;
 //#endregion
 //#region src/store.d.ts
 /** Thrown when no usable credential exists; the shim maps this to HTTP 401. */
@@ -681,19 +873,6 @@ declare function createCredentialStore(options?: CredentialStoreOptions): Creden
 declare const COOLDOWN_STATE_FILENAME = "cooldowns.json";
 /** Read the persisted map, dropping entries that have already expired. */
 declare function readCooldowns(now?: number): Promise<Map<string, number>>;
-/**
- * Merge one entry into the persisted map atomically.
- *
- * Read-modify-write under a file lock so a toggle made in another DSH window is
- * not lost, mirroring {@link ../account-state.ts!setAccountDisabled}. A failed
- * write is reported to the caller's catch and never thrown: losing a
- * persistence update must not break the request that produced it.
- *
- * All three paths are computed **before the first await**, for the same reason
- * {@link readCooldowns} captures its path up front: this function is usually
- * called fire-and-forget, so its later awaits routinely outlive the environment
- * (and `DSH_HOME`) it was called under.
- */
 declare function writeCooldown(uid: string, untilMs: number, now?: number): Promise<void>;
 //#endregion
 //#region src/identity.d.ts
@@ -1516,123 +1695,6 @@ declare class WorkBuddyProbeService {
   probe(modelId: string, manualConsent?: boolean): Promise<WorkBuddyProbeStatus>;
 }
 //#endregion
-//#region src/pool-state.d.ts
-declare const CONFIG_VERSION = 1;
-declare const STATE_VERSION = 1;
-/** High-level health badge for one account. */
-type AccountHealth = 'ready' | 'low' | 'empty' | 'cooling' | 'restricted' | 'session_dead' | 'disabled';
-/** Layout style for the native DSH-Go mobile console. */
-type WbPanelLayout = 'tabs' | 'compact';
-/** Brand accent color options for the native DSH-Go mobile console. */
-type WbPanelAccent = 'indigo' | 'app' | 'violet' | 'blue' | 'teal' | 'amber' | 'pink';
-/** Persisted user preferences for the WorkBuddy Pro pool. */
-interface PoolConfig {
-  version: typeof CONFIG_VERSION;
-  strategy: RoutingStrategy;
-  /** Explicit pinned account uid, or `undefined` for automatic routing. */
-  pinnedUid?: string;
-  /** Preferred default region for `/wb-login` when no argument is given. */
-  defaultRegion?: WorkBuddyRegion;
-  /** Derive stable per-(uid, sessionKey) `X-Conversation-ID` across turns. */
-  stableConversationId: boolean;
-  /** Whether to show the `WB Pro` quick-launch button above the DSH-Go composer. */
-  showComposerButton: boolean;
-  /** Last `config.showComposerButton` value observed from Cordis config (for change detection). */
-  lastConfigShowComposerButton?: boolean;
-  /** Native DSH-Go console layout preference (`tabs` or `compact`). */
-  panelLayout?: WbPanelLayout;
-  /** Native DSH-Go console accent color (`indigo` default, or `app`/named colors). */
-  panelAccent?: WbPanelAccent;
-  /** Whether to display the horizontal credit-distribution bar chart in DSH-Go. */
-  showCreditChart?: boolean;
-}
-/** Last request telemetry recorded by the shim. */
-interface LastServedInfo {
-  uid: string;
-  label: string;
-  region: WorkBuddyRegion;
-  modelId: string;
-  atMs: number;
-  ok: boolean;
-  kind?: string;
-}
-/** Live per-account runtime telemetry + credit + cooldown snapshot. */
-interface PoolAccountSnapshot {
-  uid: string;
-  label: string;
-  region: WorkBuddyRegion;
-  enabled: boolean;
-  expiresAtMs: number;
-  health: AccountHealth;
-  credits?: AccountCreditSnapshot;
-  cooldowns: readonly ScopedCooldownEntry[];
-  lastUsedAtMs?: number;
-  lastModelId?: string;
-  requestsOk: number;
-  requestsFailed: number;
-  isPinned: boolean;
-  isLastServed: boolean;
-}
-/** Aggregate pool summary numbers for dashboard headers. */
-interface PoolSummarySnapshot {
-  totalAccounts: number;
-  enabledAccounts: number;
-  readyAccounts: number;
-  fundedAccounts: number;
-  usableCredits: number;
-  lockedCredits: number;
-  unlimitedAccounts: number;
-  soonestExpiryMs?: number;
-  soonestRecoveryMs?: number;
-}
-/** Full live pool snapshot written to `pool-state.json` and exposed over web status. */
-interface PoolStateDocument {
-  version: typeof STATE_VERSION;
-  updatedAtMs: number;
-  strategy: RoutingStrategy;
-  pinnedUid?: string;
-  defaultRegion?: WorkBuddyRegion;
-  stableConversationId: boolean;
-  /** Whether the `WB Pro` DSH-Go composer capsule is currently enabled. */
-  showComposerButton?: boolean;
-  /** Native DSH-Go console display preferences. */
-  panelLayout?: WbPanelLayout;
-  panelAccent?: WbPanelAccent;
-  showCreditChart?: boolean;
-  lastServed?: LastServedInfo;
-  summary: PoolSummarySnapshot;
-  accounts: readonly PoolAccountSnapshot[];
-}
-/** Compute the human-readable health state of one account. */
-declare function computeAccountHealth(input: {
-  enabled: boolean;
-  cooldowns: readonly ScopedCooldownEntry[];
-  credits?: AccountCreditSnapshot;
-  now?: number;
-}): AccountHealth;
-/** Aggregate summary statistics across all account snapshots. */
-declare function summarizePool(accounts: readonly PoolAccountSnapshot[], now?: number): PoolSummarySnapshot;
-/** Resolves when every fire-and-forget pool state write has settled. */
-declare function awaitPoolStateWrites(): Promise<unknown>;
-/** Read persisted pool preferences, falling back to safe defaults. */
-declare function readPoolConfig(): Promise<PoolConfig>;
-/** Patch and persist pool preferences atomically. */
-declare function updatePoolConfig(patch: Partial<{
-  strategy: RoutingStrategy;
-  pinnedUid: string | null;
-  defaultRegion: WorkBuddyRegion | null;
-  stableConversationId: boolean;
-  showComposerButton: boolean;
-  lastConfigShowComposerButton: boolean;
-  panelLayout: WbPanelLayout;
-  panelAccent: WbPanelAccent;
-  showCreditChart: boolean;
-}>): Promise<PoolConfig>;
-/** Persist the live pool read-model snapshot atomically (for DSH-Go & external tools). */
-declare function writePoolState(doc: PoolStateDocument): Promise<void>;
-/** Read the last persisted pool state snapshot, if available. */
-declare function readPoolState(): Promise<PoolStateDocument | undefined>;
-//#endregion
 //#region src/status-paths.d.ts
 /** Read-only status endpoint consumed by this plugin's browser half. */
 declare const WORKBUDDY_STATUS_PATH = "/plugins/dsh-workbuddy-pro/status";
@@ -2040,4 +2102,4 @@ declare function accountIdentityOf(credential: Pick<WorkBuddyCredential, 'uid' |
  */
 declare function apply(ctx: Context, config: Config): void;
 //#endregion
-export { ALL_REGIONS, ALL_ROUTING_STRATEGIES, AUTOMATIC_PROBING_AUTHORIZED, type AccountCreditSnapshot, type AccountHealth, COOLDOWN_STATE_FILENAME, Config, type CooldownScope, type CreditPackInfo, FALLBACK_WORKBUDDY_AI_MODELS, FALLBACK_WORKBUDDY_MODELS, type HostLocale, LoginClient, LoginExpiredError, LoginPendingError, NotSignedInError, PLUGIN_VERSION, PROBE_EFFORT_CANDIDATES, type PoolAccountSnapshot, type PoolConfig, type PoolStateDocument, type RoutingStrategy, type ScopedCooldownEntry, WORKBUDDY_AI_CONTROL_PATH, WORKBUDDY_AI_PROVIDER, WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_PROVIDER, WORKBUDDY_STATUS_PATH, WORKBUDDY_STREAM_IDLE_TIMEOUT_MS, WorkBuddyCatalog, type WorkBuddyControlResult, type WorkBuddyCredential, type WorkBuddyModelInfo, WorkBuddyProbeService, type WorkBuddyProbeStatus, WorkBuddyProbeStore, type WorkBuddyRegion, type WorkBuddyWebAccount, type WorkBuddyWebModel, type WorkBuddyWebProbeModel, type WorkBuddyWebRegion, type WorkBuddyWebStatus, accountIdentityOf, apply, awaitPoolStateWrites, awaitScopedCooldownWrites, buildCreditSnapshot, buildSnapshot as buildDshGoSnapshot, buildView as buildDshGoView, chooseRotating, clearScopedCooldowns, computeAccountHealth, controlPathFor, createControlKey, createCredentialStore, createWorkBuddyAdapter, createWorkBuddyShim, credentialFromLogin, deriveId, deviceHeaders, displayNameOf, earliestReadyAtForRequest, effectiveCreditValue, fingerprintModel, inject, isBlockedForRequest, isRoutingStrategy, listCredentials, maskPhoneNumbers, msg, name, parseRegionInput, probeModel, providerIdFor, readCooldowns, readPoolConfig, readPoolState, readScopedCooldowns, regionEndpoints, regionOfDomain, registerDshGoPanel, requestId, resolveHostLocale, scopeForKind, selectFromPool, summarizePool, updatePoolConfig, workBuddyControlHandler, workBuddyStatusHandler, workBuddyWebStatus, workbuddyProbePath, writeCooldown, writePoolState, writeScopedCooldown };
+export { ALL_REGIONS, ALL_ROUTING_STRATEGIES, AUTOMATIC_PROBING_AUTHORIZED, type AccountCreditSnapshot, type AccountHealth, COOLDOWN_STATE_FILENAME, CREDIT_FLAG_MEASURED, CREDIT_FLAG_UNLIMITED, Config, type CooldownScope, type CreditPackInfo, FALLBACK_WORKBUDDY_AI_MODELS, FALLBACK_WORKBUDDY_MODELS, HEALTH_CODE, type HostLocale, LoginClient, LoginExpiredError, LoginPendingError, type NativeQuotaInput, type NativeScoreInput, type NativeScoreOutput, NotSignedInError, PLUGIN_VERSION, PROBE_EFFORT_CANDIDATES, type PoolAccountSnapshot, type PoolConfig, type PoolStateDocument, type RoutingStrategy, type ScopedCooldownEntry, type SseTelemetrySummary, WORKBUDDY_AI_CONTROL_PATH, WORKBUDDY_AI_PROVIDER, WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_PROVIDER, WORKBUDDY_STATUS_PATH, WORKBUDDY_STREAM_IDLE_TIMEOUT_MS, WorkBuddyCatalog, type WorkBuddyControlResult, type WorkBuddyCredential, type WorkBuddyModelInfo, WorkBuddyProbeService, type WorkBuddyProbeStatus, WorkBuddyProbeStore, type WorkBuddyRegion, type WorkBuddyWebAccount, type WorkBuddyWebModel, type WorkBuddyWebProbeModel, type WorkBuddyWebRegion, type WorkBuddyWebStatus, accountIdentityOf, aggregatePoolQuotaFast, aggregatePoolQuotaJs, apply, awaitPoolStateWrites, awaitScopedCooldownWrites, buildCreditSnapshot, buildSnapshot as buildDshGoSnapshot, buildView as buildDshGoView, chooseRotating, clearScopedCooldowns, computeAccountHealth, controlPathFor, createControlKey, createCredentialStore, createSseDoneTracker, createWorkBuddyAdapter, createWorkBuddyShim, credentialFromLogin, deriveId, deviceHeaders, displayNameOf, earliestReadyAtForRequest, effectiveCreditValue, fingerprintModel, inject, isBlockedForRequest, isNativeAccelActive, isRoutingStrategy, listCredentials, maskPhoneNumbers, msg, name, parseRegionInput, parseSseTelemetry, parseSseTelemetryJs, probeModel, providerIdFor, readCooldowns, readPoolConfig, readPoolState, readScopedCooldowns, regionEndpoints, regionOfDomain, registerDshGoPanel, requestId, resetNativeAccelCache, resolveHostLocale, scopeForKind, scoreCandidatesFast, scoreCandidatesJs, selectFromPool, summarizePool, updatePoolConfig, workBuddyControlHandler, workBuddyStatusHandler, workBuddyWebStatus, workbuddyProbePath, writeCooldown, writePoolState, writeScopedCooldown };

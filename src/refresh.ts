@@ -159,7 +159,7 @@ function extractTokens(payload: unknown): { accessToken?: string; refreshToken?:
 }
 
 /** In-process single-flight table, keyed by uid. */
-const inFlight = new Map<string, Promise<RefreshOutcome>>()
+const inFlight = new Map<string, { promise: Promise<RefreshOutcome>; forced: boolean }>()
 
 /**
  * Refresh one account's token if needed.
@@ -168,12 +168,33 @@ const inFlight = new Map<string, Promise<RefreshOutcome>>()
  * serialized under the credential file lock so a second process re-reads the
  * committed token instead of replaying a spent refresh token.
  *
+ * If a `force: true` caller arrives while a non-forced refresh is in flight, it
+ * waits for the active flight and only skips forcing if the returned credential
+ * already carries a fresher token than `staleAccessToken`.
+ *
  * @param uid - Account to refresh; its stored credential is the input.
  * @param deps - Optional fetch/clock overrides.
  */
 export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Promise<RefreshOutcome> {
   const existing = inFlight.get(uid)
-  if (existing !== undefined) return existing
+  if (existing !== undefined) {
+    if (deps.force !== true || existing.forced) {
+      return existing.promise
+    }
+    const prior = await existing.promise
+    if (
+      prior.status !== 'failed'
+      && deps.staleAccessToken !== undefined
+      && prior.credential.accessToken !== deps.staleAccessToken
+    ) {
+      return prior
+    }
+    // Non-forced flight returned the stale revoked token; proceed with forced refresh.
+    const nextExisting = inFlight.get(uid)
+    if (nextExisting !== undefined && nextExisting.forced) {
+      return nextExisting.promise
+    }
+  }
 
   const run = (async (): Promise<RefreshOutcome> => {
     const path = credentialPath(uid)
@@ -256,10 +277,11 @@ export async function refreshCredential(uid: string, deps: RefreshDeps = {}): Pr
     }, { waitMs: 60_000 })
   })()
 
-  inFlight.set(uid, run)
+  const flight = { promise: run, forced: deps.force === true }
+  inFlight.set(uid, flight)
   try {
     return await run
   } finally {
-    inFlight.delete(uid)
+    if (inFlight.get(uid) === flight) inFlight.delete(uid)
   }
 }

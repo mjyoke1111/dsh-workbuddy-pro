@@ -33,8 +33,11 @@
   "types": "lib/index.d.ts",
   "scripts": {
     "build": "tsdown",
+    "build:rust": "cargo build --release --manifest-path rust/wbpro-fast/Cargo.toml && cp rust/wbpro-fast/target/release/libwbpro_fast.so rust/wbpro-fast/wbpro-fast.node",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:js": "WBPRO_FORCE_JS=1 vitest run",
+    "bench": "node scripts/bench.mjs"
   },
   "exports": {
     ".": {
@@ -131,7 +134,7 @@
     "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.2",
     "@deepseek-ai/dsh-settings": "0.3.0-rc.2",
     "@deepseek-ai/schemastery": "3.19.0",
-    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-ai": "1.10.0",
     "@types/node": "^22.20.0",
     "@types/react": "~18.3.31",
     "react": "18.3.1",

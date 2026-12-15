@@ -146,6 +146,9 @@ export interface CredentialStore {
 /** How long a conversation keeps its pinned account without a request. */
 const SESSION_AFFINITY_TTL_MS = 30 * 60_000
 
+/** Hard upper bound on session-affinity entries so long-running daemons never leak memory. */
+export const MAX_SESSION_AFFINITY_ENTRIES = 1024
+
 /**
  * Rotating selection: pick the next ready account in ring order.
  *
@@ -295,12 +298,27 @@ export function createCredentialStore(options: CredentialStoreOptions = {}): Cre
       affinity.delete(sessionKey)
       return undefined
     }
+    // LRU touch so active conversations stay warm.
+    affinity.delete(sessionKey)
+    affinity.set(sessionKey, entry)
     return entry.uid
   }
 
   const pinSession = (sessionKey: string | undefined, uid: string): void => {
     if (sessionKey === undefined) return
-    affinity.set(sessionKey, { uid, expiresAt: now() + SESSION_AFFINITY_TTL_MS })
+    const nowMs = now()
+    if (affinity.has(sessionKey)) affinity.delete(sessionKey)
+    affinity.set(sessionKey, { uid, expiresAt: nowMs + SESSION_AFFINITY_TTL_MS })
+    if (affinity.size > MAX_SESSION_AFFINITY_ENTRIES) {
+      for (const [k, v] of affinity) {
+        if (v.expiresAt <= nowMs) affinity.delete(k)
+      }
+      while (affinity.size > MAX_SESSION_AFFINITY_ENTRIES) {
+        const oldest = affinity.keys().next().value
+        if (oldest === undefined) break
+        affinity.delete(oldest)
+      }
+    }
   }
 
   return {

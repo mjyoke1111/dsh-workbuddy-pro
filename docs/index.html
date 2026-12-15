@@ -148,6 +148,10 @@
           <h3 data-i18n="c3Title">Zero Re-Login Migration</h3>
           <p data-i18n="c3Body">Shares the existing DSH WorkBuddy OAuth credential directory with additive Pro config files so every signed-in account works immediately.</p>
         </div>
+        <div class="card amber">
+          <h3 data-i18n="c4Title">Rust N-API Accelerator</h3>
+          <p data-i18n="c4Body">Optional rust/wbpro-fast engine delivers 5.03× faster single-pass SSE usage parsing and 2.75× faster zero-alloc candidate scoring with pure-TS fallback.</p>
+        </div>
       </div>
       <div class="poster-wrap">
         <img src="./assets/poster.png" alt="DSH WorkBuddy Pro architecture overview">
@@ -155,7 +159,7 @@
     </section>
 
     <footer class="footer">
-      <span>MIT License · v0.2.2 · Built for DeepSeek Harness and DSH-Go</span>
+      <span>MIT License · v0.2.5 · Built for DeepSeek Harness and DSH-Go</span>
       <span><a href="https://github.com/mjyoke1111/dsh-workbuddy-pro">Repository</a> · <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/blob/main/CHANGELOG.md">Changelog</a></span>
     </footer>
   </div>
@@ -174,7 +178,8 @@
         copy: 'Copy', copied: 'Copied to clipboard.', capHeading: 'Core Capabilities',
         c1Title: 'Expiry-First Routing', c1Body: 'Drains short-lived promo credit packs before long-term balances, with sequential, most-credits, round-robin, and manual pin modes.',
         c2Title: 'Scoped Cooldown Isolation', c2Body: 'Separates account, paid, and model cooldowns so zero-credit accounts keep serving free x0.00 models while funded accounts handle paid requests.',
-        c3Title: 'Zero Re-Login Migration', c3Body: 'Shares the existing DSH WorkBuddy OAuth credential directory with additive Pro config files so every signed-in account works immediately.'
+        c3Title: 'Zero Re-Login Migration', c3Body: 'Shares the existing DSH WorkBuddy OAuth credential directory with additive Pro config files so every signed-in account works immediately.',
+        c4Title: 'Rust N-API Accelerator', c4Body: 'Optional rust/wbpro-fast engine delivers 5.03× faster single-pass SSE usage parsing and 2.75× faster zero-alloc candidate scoring with pure-TS fallback.'
       },
       zh: {
         toggle: 'English', releases: '发布版本', heroTitle: '面向 DSH 的 WorkBuddy / CodeBuddy 智能多账号模型池插件。',
@@ -184,7 +189,8 @@
         copy: '复制', copied: '已复制到剪贴板。', capHeading: '核心能力',
         c1Title: '到期优先路由', c1Body: '优先消耗临期额度包，同时支持顺序消耗、最高余额、轮询与手动指定账号模式。',
         c2Title: '分级冷却隔离', c2Body: '将账号级、付费级与模型级冷却分离，零余额账号继续承接免费模型，付费流量仅路由至健康余额账号。',
-        c3Title: '零重登平滑迁移', c3Body: '直接复用现有 WorkBuddy OAuth 凭据目录，已登录账号无需重新授权即可接管。'
+        c3Title: '零重登平滑迁移', c3Body: '直接复用现有 WorkBuddy OAuth 凭据目录，已登录账号无需重新授权即可接管。',
+        c4Title: 'Rust N-API 性能加速', c4Body: '可选 rust/wbpro-fast 原生引擎提供 5.03× 单遍 SSE 用量解析与 2.75× 零分配候选路由评分，支持纯 TS 自动回退。'
       }
     };
     let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';

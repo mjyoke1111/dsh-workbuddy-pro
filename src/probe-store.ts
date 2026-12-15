@@ -15,8 +15,8 @@
  * @module dsh-workbuddy-oauth/probe-store
  */
 
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyModelInfo } from './catalog.ts'
@@ -305,13 +305,21 @@ export class WorkBuddyProbeStore {
    */
   private persist(): void {
     const directory = dirname(this.path)
+    let temporary: string | undefined
     try {
       if (!existsSync(directory)) mkdirSync(directory, { recursive: true })
       const document: ProbeDocument = { version: PROBE_FORMAT_VERSION, records: this.load() }
-      const temporary = resolve(`${this.path}.tmp`)
+      temporary = resolve(`${this.path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`)
       writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 })
       renameSync(temporary, this.path)
     } catch {
+      if (temporary !== undefined) {
+        try {
+          unlinkSync(temporary)
+        } catch {
+          // Best-effort cleanup of orphaned temp file.
+        }
+      }
       // A state file that cannot be written must not take the plugin down: the
       // worst case is that the observation is not remembered.
     }

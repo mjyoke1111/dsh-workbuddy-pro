@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The pi-ai generation this plugin is built and tested against. */
-export const REQUIRED_PI_AI_VERSION = '1.4.0'
+export const REQUIRED_PI_AI_VERSION = '1.10.0'
 
 /**
  * The major line the host and this plugin can share.

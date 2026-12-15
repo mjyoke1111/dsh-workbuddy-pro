@@ -81,3 +81,11 @@ README.orig.md
 
 # 变更前的原始文件备份（仅本地留档，不进仓库）
 backup/
+
+# Rust native accelerator build artifacts (never commit binaries)
+*.node
+rust/*/target/
+rust/*/*.node
+rust/*/*.so
+rust/*/*.dylib
+rust/*/*.dll

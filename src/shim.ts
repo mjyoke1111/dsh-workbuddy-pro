@@ -37,6 +37,7 @@ import { rewriteChannelFingerprints } from './channel-rewrite.ts'
 import { LOG_PREFIX } from './brand.ts'
 import { scopeForKind, type CooldownReasonKind } from './scoped-cooldown.ts'
 import type { RequestRoutingContext } from './pool-scheduler.ts'
+import { createSseDoneTracker } from './native-accel.ts'
 
 /**
  * How long an upstream failure parks an account out of selection.
@@ -683,14 +684,24 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
     })
-    let sawDone = false
+    const doneTracker = createSseDoneTracker()
     const body = Readable.fromWeb(result.response.body as Parameters<typeof Readable.fromWeb>[0])
+    const onClientClose = (): void => {
+      if (!body.destroyed) body.destroy()
+    }
+    req.once('close', onClientClose)
     body.on('data', (chunk: Buffer) => {
-      if (chunk.includes('[DONE]')) sawDone = true
+      doneTracker.feed(chunk)
+    })
+    body.on('end', () => {
+      req.off('close', onClientClose)
     })
     body.on('error', (error: unknown) => {
+      req.off('close', onClientClose)
       logger?.warn('dsh-workbuddy-oauth: upstream stream failed mid-flight', error)
-      if (!sawDone && res.writable) res.end('data: [DONE]\n\n')
+      if (!doneTracker.sawDone() && res.writable && !res.writableEnded && !res.destroyed) {
+        res.end('data: [DONE]\n\n')
+      }
     })
     body.pipe(res)
   }
