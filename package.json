@@ -2,7 +2,7 @@
   "name": "dsh-workbuddy-pro",
   "displayName": "DSH WorkBuddy Pro",
   "description": "Smart multi-account WorkBuddy / CodeBuddy provider for DeepSeek Harness and DSH-Go: credit and expiry-aware routing, scoped cooldowns, live telemetry, and native mobile console.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "icon": "./icon.png",
   "private": false,
   "type": "module",

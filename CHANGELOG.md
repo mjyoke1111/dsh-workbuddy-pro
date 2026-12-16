@@ -2,6 +2,11 @@
 
 All notable changes to DSH WorkBuddy Pro are documented in this file.
 
+## [0.2.6] - 2026-12-16
+
+### Release
+- Verified clean build, typecheck, and all 382 tests against DSH `0.3.0-rc.2` and `@earendil-works/pi-ai@1.10.0`, packaging all `wbpro-fast` and Ponytail reliability fixes into a tagged release for DSH / DSH Go `2.0`.
+
 ## [0.2.5] - 2026-12-15
 
 ### Added
