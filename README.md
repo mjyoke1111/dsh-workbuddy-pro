@@ -22,6 +22,9 @@
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="https://img.shields.io/github/v/release/mjyoke1111/dsh-workbuddy-pro?style=flat-square&color=10b981" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-151b26?style=flat-square" alt="MIT License"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/stargazers"><img src="https://img.shields.io/github/stars/mjyoke1111/dsh-workbuddy-pro?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/network/members"><img src="https://img.shields.io/github/forks/mjyoke1111/dsh-workbuddy-pro?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
+  <a href="https://buymeacoffee.com/mjyoke1111"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
 </p>
 
 # DSH WorkBuddy Pro
@@ -219,3 +222,14 @@ DSH WorkBuddy Pro stands on the shoulders of the open-source DSH and WorkBuddy c
 | `workbuddy2api-hub` | ardeyouxipianyi | MIT | Upstream OAuth / gateway interoperability research |
 | `workbuddy2api-panel` | Sliverkiss, linguo2625469 | MIT | Multi-account management & credit billing API conventions |
 | [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) & DSH-Go | DeepSeek AI / DSH Community |  -  | Cordis host runtime, `dsh-llm` provider seam, and DSH-Go View v2 native plugin protocol |
+
+## Support
+
+<p align="center">
+  If <strong>DSH WorkBuddy Pro</strong> saves you time, consider supporting ongoing development:
+</p>
+<p align="center">
+  <a href="https://buymeacoffee.com/mjyoke1111" target="_blank" rel="noopener noreferrer">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48">
+  </a>
+</p>
