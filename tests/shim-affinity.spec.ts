@@ -72,13 +72,17 @@ async function startShim(store: CredentialStore): Promise<{ origin: string; toke
 
 /** POST one chat completion, optionally carrying a session-affinity header. */
 async function post(origin: string, token: string, sessionId?: string | string[]): Promise<Response> {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  })
+  if (typeof sessionId === 'string') headers.set('x-session-id', sessionId)
+  else if (Array.isArray(sessionId)) {
+    for (const value of sessionId) headers.append('x-session-id', value)
+  }
   return fetch(`${origin}/v1/chat/completions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(sessionId === undefined ? {} : { 'x-session-id': sessionId }),
-    },
+    headers,
     body: JSON.stringify({ model: 'hy3', messages: [{ role: 'user', content: 'hi' }] }),
   })
 }
@@ -111,14 +115,14 @@ describe('shim session affinity', () => {
 
   it('treats the header as an opaque key, verbatim', async () => {
     // A duplicated header never reaches us as an array: the fetch/undici Headers
-    // layer joins repeated values with a comma before sending. The value is
+    // layer joins repeated values with a comma+space before sending. The value is
     // therefore an opaque string — whatever arrives is the key. That is
     // consistent, so affinity still works; pi-ai sends exactly one header anyway.
     const store = recordingStore()
     const { origin, token } = await startShim(store)
 
     await post(origin, token, ['a', 'b'])
-    expect(store.resolveCalls[0]?.key).toBe('a,b')
+    expect(store.resolveCalls[0]?.key).toBe('a, b')
   })
 
   it('parks the failing account so the next turn rotates away from it', async () => {
