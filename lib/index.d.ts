@@ -1,10 +1,39 @@
+/**
+ * WorkBuddy models for DeepSeek Harness, signed in through this plugin's own
+ * OAuth flow.
+ *
+ * ## What this is, relative to `dsh-workbuddy-connect`
+ *
+ * The provider, adapter, shim and upstream client are ported from connect (MIT)
+ * and keep its wire behavior, which has been exercised against the live
+ * endpoint. What differs is confined to the credential and identity seams:
+ *
+ * | Concern | connect | here |
+ * |---|---|---|
+ * | Credential | read + decrypt the desktop app's file | this plugin's OAuth flow |
+ * | Outbound identity | read the installed app's version | configuration value |
+ * | Accounts | one (whichever the app is signed into) | one per stored file |
+ *
+ * Consequently there is no desktop-credential decryption, no Electron
+ * discovery, no process heartbeat, and no app-bundle parsing in this plugin.
+ *
+ * ## Structure
+ *
+ * One provider id (`workbuddy`), parameterized by region at request time rather
+ * than duplicated per region. Connect registers two providers because each
+ * variant is tied to a different installed app; this plugin has no such tie, so
+ * a single provider keeps the settings surface and the model picker smaller.
+ * The region still travels with each credential, so a domestic and an
+ * international account can coexist.
+ *
+ * @module dsh-workbuddy-oauth
+ */
+import { Context } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
 import "@earendil-works/pi-ai";
 import { PiAiAdapter, PiAiAdapterOptions } from "@deepseek-ai/dsh-llm-pi-ai";
-import { IncomingMessage, ServerResponse } from "node:http";
-import { Context } from "@deepseek-ai/cordis";
 import { AttachmentStore } from "@deepseek-ai/dsh-attachment";
-//#region src/i18n.d.ts
+import { IncomingMessage, ServerResponse } from "node:http";
 /**
  * Host-side multilingual copy (English + Simplified Chinese) for CLI slash
  * commands, runtime prompts, and the native DSH-Go console.
@@ -23,12 +52,10 @@ type HostLocale = 'en' | 'zh';
  *
  * Defaults to `'en'` when unspecified or unrecognized.
  */
-declare function resolveHostLocale(configured?: string, envLocale?: string): HostLocale;
+export declare function resolveHostLocale(configured?: string, envLocale?: string): HostLocale;
 type HostMessageKey = 'cmdLoginDesc' | 'cmdStatusDesc' | 'cmdLogoutDesc' | 'cmdAccountDesc' | 'cmdModeDesc' | 'cmdUseDesc' | 'cmdUnparkDesc' | 'cmdCreditsDesc' | 'confirmLabel' | 'confirmDesc' | 'confirmQuestion' | 'confirmHeader' | 'confirmDetailSuffix' | 'cancelled' | 'fallbackOpenLink' | 'fallbackRerun' | 'fallbackNoUi' | 'fallbackOpenShort' | 'fallbackRerunShort' | 'noAccounts' | 'accountsHeader' | 'disabledSuffix' | 'expiryExpired' | 'expiryMinutes' | 'expiryHours' | 'loginSucceeded' | 'loginModelsReady' | 'loginBatchHeader' | 'loginBatchFooter' | 'loginBatchRangeErr' | 'loginInvalidArg' | 'loginBeginErr' | 'loginBeginHost' | 'loginTimeout' | 'loginTimeoutHint' | 'loginExpiredHint' | 'loginFailed' | 'logoutNeedSelector' | 'noMatchingAccount' | 'logoutUsage' | 'logoutDone' | 'logoutNoRemaining' | 'accountInvalidVerb' | 'accountNeedSelector' | 'accountUsage' | 'accountEnabled' | 'accountDisabled' | 'modeCurrent' | 'modeOptions' | 'modeUsage' | 'modeUnknown' | 'modeUnsupported' | 'modeUpdated' | 'useAutoStatus' | 'usePinnedStatus' | 'useUnsupported' | 'useAutoDone' | 'usePinnedDone' | 'unparkUnsupported' | 'unparkAllDone' | 'unparkOneDone' | 'creditsUnsupported' | 'goEmptyTitle' | 'goEmptyMessage' | 'goAddGlobal' | 'goAddChina' | 'goPoolTitle' | 'goUsableCredits' | 'goReadyPool' | 'goNoExpiringPack' | 'goLocked' | 'goCooldownPrefix' | 'goNextRecovery' | 'goRoutingStrategy' | 'goActiveAccount' | 'goAutoPool' | 'goCreditsLabel' | 'goNotPolled' | 'goUnlimited' | 'goRefreshTitle' | 'goRefreshSub' | 'goClearTitle' | 'goClearSub' | 'goLoginGlobalTitle' | 'goLoginGlobalSub' | 'goLoginCnTitle' | 'goLoginCnSub' | 'goToastStrategy' | 'goToastAuto' | 'goToastPinned' | 'goToastUnparked' | 'goToastRefreshed' | 'goToastLoginOpen' | 'goToastLoginErr' | 'goPendingRefresh' | 'goShowComposerButton' | 'goToastComposerOn' | 'goToastComposerOff' | 'goTabRouting' | 'goTabAccounts' | 'goTabCustomize' | 'goMetricExpiry' | 'goChartCaption' | 'goDisplayTitle' | 'goLayoutLabel' | 'goLayoutTabs' | 'goLayoutCompact' | 'goAccentLabel' | 'goShowCreditChart' | 'goActionRefresh' | 'goActionUnpark' | 'goOpenWebTitle' | 'goOpenWebSub' | 'goToastOpenWeb';
 /** Format a localized host string with `{param}` substitution. */
-declare function msg(locale: HostLocale, key: HostMessageKey, params?: Record<string, string | number>): string;
-//#endregion
-//#region src/region.d.ts
+export declare function msg(locale: HostLocale, key: HostMessageKey, params?: Record<string, string | number>): string;
 /** Which WorkBuddy deployment a credential belongs to. */
 type WorkBuddyRegion = 'cn' | 'global';
 /** Upstream endpoints for one region. */
@@ -61,7 +88,7 @@ interface RegionEndpoints {
  * copilot host. Do not "tidy" these into one value. `loginBase` is a third host
  * for the same reason; see {@link RegionEndpoints.loginBase}.
  */
-declare function regionEndpoints(region: WorkBuddyRegion, locale?: HostLocale): RegionEndpoints;
+export declare function regionEndpoints(region: WorkBuddyRegion, locale?: HostLocale): RegionEndpoints;
 /**
  * Infer the region from a credential's `domain` field.
  *
@@ -71,17 +98,15 @@ declare function regionEndpoints(region: WorkBuddyRegion, locale?: HostLocale): 
  * @param domain - Domain reported by the upstream credential.
  * @returns The region that domain belongs to; defaults to `cn`.
  */
-declare function regionOfDomain(domain: string): WorkBuddyRegion;
+export declare function regionOfDomain(domain: string): WorkBuddyRegion;
 /** Both regions, for iteration in status output. */
-declare const ALL_REGIONS: readonly WorkBuddyRegion[];
-//#endregion
-//#region src/oauth.d.ts
+export declare const ALL_REGIONS: readonly WorkBuddyRegion[];
 /** Authorization has not completed yet — retryable, not a fault. */
-declare class LoginPendingError extends Error {
+export declare class LoginPendingError extends Error {
   constructor(message?: string);
 }
 /** Sign-in has not started or the state expired — the caller must restart. */
-declare class LoginExpiredError extends Error {
+export declare class LoginExpiredError extends Error {
   constructor(message?: string);
 }
 /** Result of the first step: the URL the user must open. */
@@ -133,7 +158,7 @@ interface LoginClientOptions {
  * browser step happens between `begin` and `poll`, and a slash command must be
  * able to print the URL, return, and poll on the user's next invocation.
  */
-declare class LoginClient {
+export declare class LoginClient {
   private readonly fetchImpl;
   private readonly timeoutMs;
   private readonly now;
@@ -178,9 +203,7 @@ declare class LoginClient {
   complete(state: string): Promise<LoginResult>;
 }
 /** Normalize a user-supplied region argument (English or Chinese). */
-declare function parseRegionInput(input: string): WorkBuddyRegion | undefined;
-//#endregion
-//#region src/credentials.d.ts
+export declare function parseRegionInput(input: string): WorkBuddyRegion | undefined;
 /** A normalized credential, timestamps in epoch milliseconds. */
 interface WorkBuddyCredential {
   accessToken: string;
@@ -202,7 +225,7 @@ interface WorkBuddyCredential {
  * Unreadable or unparsable files are skipped rather than failing the listing:
  * a single damaged account must not hide the healthy ones.
  */
-declare function listCredentials(): Promise<readonly WorkBuddyCredential[]>;
+export declare function listCredentials(): Promise<readonly WorkBuddyCredential[]>;
 /**
  * Convert a completed login into a storable credential.
  *
@@ -212,7 +235,7 @@ declare function listCredentials(): Promise<readonly WorkBuddyCredential[]>;
  * @param result - Output of {@link LoginClient.complete}.
  * @param now - Current time in epoch milliseconds; injectable for tests.
  */
-declare function credentialFromLogin(result: LoginResult, now?: number): WorkBuddyCredential;
+export declare function credentialFromLogin(result: LoginResult, now?: number): WorkBuddyCredential;
 /**
  * Mask any mobile number inside a display name.
  *
@@ -227,7 +250,7 @@ declare function credentialFromLogin(result: LoginResult, now?: number): WorkBud
  * @param text - the raw display name.
  * @returns the name with every mobile number reduced to `2 digits + stars + 2`.
  */
-declare function maskPhoneNumbers(text: string): string;
+export declare function maskPhoneNumbers(text: string): string;
 /**
  * Human-readable account label for status output.
  *
@@ -235,9 +258,7 @@ declare function maskPhoneNumbers(text: string): string;
  * own phone number or email address would otherwise be printed verbatim by every
  * command, the settings card, and the status document.
  */
-declare function displayNameOf(credential: WorkBuddyCredential): string;
-//#endregion
-//#region src/version.d.ts
+export declare function displayNameOf(credential: WorkBuddyCredential): string;
 /**
  * Build-time injected plugin version.
  *
@@ -248,9 +269,7 @@ declare function displayNameOf(credential: WorkBuddyCredential): string;
  * @module dsh-workbuddy-oauth/version
  */
 /** Version of this plugin, as published in package.json. */
-declare const PLUGIN_VERSION: string;
-//#endregion
-//#region src/scoped-cooldown.d.ts
+export declare const PLUGIN_VERSION: string;
 /**
  * Typed, scoped cooldown tracking for multi-account pools.
  *
@@ -294,33 +313,31 @@ interface CooldownCheckRequest {
   isFreeModel?: boolean;
 }
 /** Map a failure kind and optional model id to its proper cooldown scope. */
-declare function scopeForKind(kind: CooldownReasonKind, modelId?: string): {
+export declare function scopeForKind(kind: CooldownReasonKind, modelId?: string): {
   scope: CooldownScope;
   modelId?: string;
 };
 /** Whether `uid` is blocked from serving `request` at `now`. */
-declare function isBlockedForRequest(entries: Iterable<ScopedCooldownEntry>, uid: string, request?: CooldownCheckRequest, now?: number): boolean;
+export declare function isBlockedForRequest(entries: Iterable<ScopedCooldownEntry>, uid: string, request?: CooldownCheckRequest, now?: number): boolean;
 /**
  * Earliest recovery timestamp when EVERY candidate uid is blocked for
  * `request`, or `undefined` when at least one candidate is ready now.
  */
-declare function earliestReadyAtForRequest(uids: readonly string[], entries: Iterable<ScopedCooldownEntry>, request?: CooldownCheckRequest, now?: number): number | undefined;
+export declare function earliestReadyAtForRequest(uids: readonly string[], entries: Iterable<ScopedCooldownEntry>, request?: CooldownCheckRequest, now?: number): number | undefined;
 /** Resolves when every fire-and-forget scoped cooldown write has settled. */
-declare function awaitScopedCooldownWrites(): Promise<unknown>;
+export declare function awaitScopedCooldownWrites(): Promise<unknown>;
 /** Read unexpired scoped cooldowns keyed by {@link scopedCooldownKey}. */
-declare function readScopedCooldowns(now?: number): Promise<Map<string, ScopedCooldownEntry>>;
+export declare function readScopedCooldowns(now?: number): Promise<Map<string, ScopedCooldownEntry>>;
 /** Merge one scoped cooldown entry into disk state atomically (full RMW under file lock). */
-declare function writeScopedCooldown(entry: ScopedCooldownEntry, now?: number): Promise<void>;
+export declare function writeScopedCooldown(entry: ScopedCooldownEntry, now?: number): Promise<void>;
 /** Remove all scoped cooldowns for one uid (or all uids when omitted) under file lock. */
-declare function clearScopedCooldowns(uid?: string, now?: number): Promise<number>;
-//#endregion
-//#region src/pool-scheduler.d.ts
+export declare function clearScopedCooldowns(uid?: string, now?: number): Promise<number>;
 /** Supported automatic pool routing strategies. */
 type RoutingStrategy = 'expire-first' | 'sequential' | 'most-credits' | 'round-robin';
 /** Ordered list of all valid strategies (for CLI/UI validation and display). */
-declare const ALL_ROUTING_STRATEGIES: readonly RoutingStrategy[];
+export declare const ALL_ROUTING_STRATEGIES: readonly RoutingStrategy[];
 /** Type guard for user-supplied routing strategy values. */
-declare function isRoutingStrategy(value: unknown): value is RoutingStrategy;
+export declare function isRoutingStrategy(value: unknown): value is RoutingStrategy;
 /** One credit package and its optional expiry timestamp. */
 interface CreditPackInfo {
   packageName: string;
@@ -375,9 +392,9 @@ interface PoolSelectionResult {
  * - unmeasured (`undefined`) → `undefined` (optimistically usable)
  * - measured finite → `Math.max(0, total)`
  */
-declare function effectiveCreditValue(snapshot: AccountCreditSnapshot | undefined): number | undefined;
+export declare function effectiveCreditValue(snapshot: AccountCreditSnapshot | undefined): number | undefined;
 /** Build an {@link AccountCreditSnapshot} from raw packs + flags. */
-declare function buildCreditSnapshot(input: {
+export declare function buildCreditSnapshot(input: {
   total: number;
   unlimited?: true;
   accounts: readonly CreditPackInfo[];
@@ -386,9 +403,7 @@ declare function buildCreditSnapshot(input: {
  * Select the best account to serve one request given strategy, pins, scoped
  * cooldowns, and credit snapshots.
  */
-declare function selectFromPool(input: PoolSelectionInput): PoolSelectionResult | undefined;
-//#endregion
-//#region src/pool-state.d.ts
+export declare function selectFromPool(input: PoolSelectionInput): PoolSelectionResult | undefined;
 declare const CONFIG_VERSION = 1;
 declare const STATE_VERSION = 1;
 /** High-level health badge for one account. */
@@ -476,19 +491,19 @@ interface PoolStateDocument {
   accounts: readonly PoolAccountSnapshot[];
 }
 /** Compute the human-readable health state of one account. */
-declare function computeAccountHealth(input: {
+export declare function computeAccountHealth(input: {
   enabled: boolean;
   cooldowns: readonly ScopedCooldownEntry[];
   credits?: AccountCreditSnapshot;
   now?: number;
 }): AccountHealth;
 /** Aggregate summary statistics across all account snapshots. */
-declare function summarizePool(accounts: readonly PoolAccountSnapshot[], now?: number): PoolSummarySnapshot;
+export declare function summarizePool(accounts: readonly PoolAccountSnapshot[], now?: number): PoolSummarySnapshot;
 /** Resolves when every fire-and-forget pool state write has settled. */
-declare function awaitPoolStateWrites(): Promise<unknown>;
+export declare function awaitPoolStateWrites(): Promise<unknown>;
 /** Read persisted pool preferences, falling back to safe defaults. */
-declare function readPoolConfig(): Promise<PoolConfig>;
-declare function updatePoolConfig(patch: Partial<{
+export declare function readPoolConfig(): Promise<PoolConfig>;
+export declare function updatePoolConfig(patch: Partial<{
   strategy: RoutingStrategy;
   pinnedUid: string | null;
   defaultRegion: WorkBuddyRegion | null;
@@ -500,13 +515,11 @@ declare function updatePoolConfig(patch: Partial<{
   showCreditChart: boolean;
 }>): Promise<PoolConfig>;
 /** Persist the live pool read-model snapshot atomically (for DSH-Go & external tools). */
-declare function writePoolState(doc: PoolStateDocument): Promise<void>;
+export declare function writePoolState(doc: PoolStateDocument): Promise<void>;
 /** Read the last persisted pool state snapshot, if available. */
-declare function readPoolState(): Promise<PoolStateDocument | undefined>;
-//#endregion
-//#region src/native-accel.d.ts
-declare const CREDIT_FLAG_MEASURED: number;
-declare const CREDIT_FLAG_UNLIMITED: number;
+export declare function readPoolState(): Promise<PoolStateDocument | undefined>;
+export declare const CREDIT_FLAG_MEASURED: number;
+export declare const CREDIT_FLAG_UNLIMITED: number;
 interface NativeScoreInput {
   strategy: RoutingStrategy;
   nowMs: number;
@@ -551,32 +564,30 @@ interface NativeQuotaInput {
   soonestCooldownMs: Float64Array;
   nowMs: number;
 }
-declare const HEALTH_CODE: Record<AccountHealth, number>;
+export declare const HEALTH_CODE: Record<AccountHealth, number>;
 /** Reset cached addon state (used by parity tests). */
-declare function resetNativeAccelCache(): void;
+export declare function resetNativeAccelCache(): void;
 /** Whether the compiled Rust `wbpro-fast` N-API addon is currently active. */
-declare function isNativeAccelActive(): boolean;
+export declare function isNativeAccelActive(): boolean;
 /** Pure-TS multi-account candidate scorer (fallback & parity oracle). */
-declare function scoreCandidatesJs(input: NativeScoreInput): NativeScoreOutput;
+export declare function scoreCandidatesJs(input: NativeScoreInput): NativeScoreOutput;
 /** Score multi-account candidates via Rust `wbpro-fast` when built, else pure-TS fallback. */
-declare function scoreCandidatesFast(input: NativeScoreInput): NativeScoreOutput;
+export declare function scoreCandidatesFast(input: NativeScoreInput): NativeScoreOutput;
 /** Pure-TS SSE stream telemetry parser (fallback & parity oracle). */
-declare function parseSseTelemetryJs(buf: Buffer | string): SseTelemetrySummary;
+export declare function parseSseTelemetryJs(buf: Buffer | string): SseTelemetrySummary;
 /** Parse SSE chunk & usage telemetry via Rust `wbpro-fast` when built, else pure-TS fallback. */
-declare function parseSseTelemetry(buf: Buffer | string): SseTelemetrySummary;
+export declare function parseSseTelemetry(buf: Buffer | string): SseTelemetrySummary;
 /** Pure-TS Neumaier-compensated batch quota aggregator (fallback & parity oracle). */
-declare function aggregatePoolQuotaJs(input: NativeQuotaInput): PoolSummarySnapshot;
+export declare function aggregatePoolQuotaJs(input: NativeQuotaInput): PoolSummarySnapshot;
 /** Aggregate batch pool quota stats via Rust `wbpro-fast` when built, else pure-TS fallback. */
-declare function aggregatePoolQuotaFast(input: NativeQuotaInput): PoolSummarySnapshot;
+export declare function aggregatePoolQuotaFast(input: NativeQuotaInput): PoolSummarySnapshot;
 /**
  * O(1)-memory incremental SSE `[DONE]` detector safe across arbitrary TCP chunk splits.
  */
-declare function createSseDoneTracker(): {
+export declare function createSseDoneTracker(): {
   feed(chunk: Buffer): boolean;
   sawDone(): boolean;
 };
-//#endregion
-//#region src/fingerprint.d.ts
 /**
  * Stable device fingerprint derivation.
  *
@@ -629,7 +640,7 @@ declare function createSseDoneTracker(): {
  * @returns Hex characters of {@link DERIVED_ID_HEX_LENGTH}, or `undefined` when
  *   there is no uid.
  */
-declare function deriveId(purpose: string, uid: string): string | undefined;
+export declare function deriveId(purpose: string, uid: string): string | undefined;
 /** The two device headers the upstream expects, for one account. */
 interface DeviceHeaders {
   'X-Machine-ID': string;
@@ -642,7 +653,7 @@ interface DeviceHeaders {
  *   blank header is worse than sending none, because upstream would record a
  *   device with no identity.
  */
-declare function deviceHeaders(uid: string): DeviceHeaders | Record<string, never>;
+export declare function deviceHeaders(uid: string): DeviceHeaders | Record<string, never>;
 /**
  * A request id carrying a stable per-account prefix plus a unique suffix.
  *
@@ -650,9 +661,7 @@ declare function deviceHeaders(uid: string): DeviceHeaders | Record<string, neve
  *   which is acceptable here because the id still has to be unique per call.
  * @param now - Current epoch milliseconds, injectable for tests.
  */
-declare function requestId(uid: string, now?: number): string;
-//#endregion
-//#region src/refresh.d.ts
+export declare function requestId(uid: string, now?: number): string;
 /** Outcome of a refresh attempt. */
 type RefreshOutcome = {
   status: 'refreshed';
@@ -707,10 +716,8 @@ interface RefreshDeps {
  * @param deps - Optional fetch/clock overrides.
  */
 declare function refreshCredential(uid: string, deps?: RefreshDeps): Promise<RefreshOutcome>;
-//#endregion
-//#region src/store.d.ts
 /** Thrown when no usable credential exists; the shim maps this to HTTP 401. */
-declare class NotSignedInError extends Error {
+export declare class NotSignedInError extends Error {
   constructor(message?: string);
 }
 /** Options for {@link CredentialStore.resolve}. */
@@ -816,7 +823,7 @@ interface CredentialStore {
  *
  * @returns the chosen credential and the next cursor, or `undefined` when none.
  */
-declare function chooseRotating(credentials: readonly WorkBuddyCredential[], cursor: number, cooldownUntilMs: ReadonlyMap<string, number>, now?: number): {
+export declare function chooseRotating(credentials: readonly WorkBuddyCredential[], cursor: number, cooldownUntilMs: ReadonlyMap<string, number>, now?: number): {
   credential: WorkBuddyCredential;
   nextCursor: number;
 } | undefined;
@@ -848,9 +855,7 @@ interface CredentialStoreOptions {
  * into a 401 carrying the message, so an unconfigured install reports "sign in"
  * rather than an opaque failure.
  */
-declare function createCredentialStore(options?: CredentialStoreOptions): CredentialStore;
-//#endregion
-//#region src/cooldown-state.d.ts
+export declare function createCredentialStore(options?: CredentialStoreOptions): CredentialStore;
 /**
  * Persisted failure cooldowns.
  *
@@ -870,12 +875,10 @@ declare function createCredentialStore(options?: CredentialStoreOptions): Creden
  * @module dsh-workbuddy-oauth/cooldown-state
  */
 /** Name of the state file inside the plugin state directory. */
-declare const COOLDOWN_STATE_FILENAME = "cooldowns.json";
+export declare const COOLDOWN_STATE_FILENAME = "cooldowns.json";
 /** Read the persisted map, dropping entries that have already expired. */
-declare function readCooldowns(now?: number): Promise<Map<string, number>>;
-declare function writeCooldown(uid: string, untilMs: number, now?: number): Promise<void>;
-//#endregion
-//#region src/identity.d.ts
+export declare function readCooldowns(now?: number): Promise<Map<string, number>>;
+export declare function writeCooldown(uid: string, untilMs: number, now?: number): Promise<void>;
 /** The identity a chat request presents as. */
 interface ChatIdentity {
   /** Desktop-app version; drives the desktop User-Agent and `X-IDE-Version`. */
@@ -895,8 +898,6 @@ interface IdentityConfig {
   /** CLI version to claim; omit to drop the `CLI/…` token. */
   cliVersion?: string;
 }
-//#endregion
-//#region src/probe.d.ts
 /**
  * The canonical values a probe tests, in a fixed order.
  *
@@ -904,7 +905,7 @@ interface IdentityConfig {
  * by policy — disabling thinking is a separate capability the upstream must
  * declare through `canDisableThinking`, never something probing may infer.
  */
-declare const PROBE_EFFORT_CANDIDATES: readonly WorkBuddyEffort[];
+export declare const PROBE_EFFORT_CANDIDATES: readonly WorkBuddyEffort[];
 /** Sentinel generator; injectable so tests get deterministic values. */
 type SentinelFactory = () => string;
 /**
@@ -954,15 +955,13 @@ type ProbeRegion = 'cn' | 'global';
  * endpoint's rejection vocabulary is read; it defaults to `cn`, matching the
  * China app that was the first target.
  */
-declare function probeModel(options: {
+export declare function probeModel(options: {
   send: ProbeSender;
   sentinel?: SentinelFactory;
   candidates?: readonly WorkBuddyEffort[];
   timeoutMs?: number;
   region?: ProbeRegion;
 }): Promise<ProbeOutcome>;
-//#endregion
-//#region src/upstream.d.ts
 /** Upstream failure classes the shim maps onto distinct HTTP answers. */
 type UpstreamErrorKind = 'hard_credit' | 'soft_rate' | 'session_dead' | 'account_restricted' | 'not_found' | 'server' | 'client';
 /** One CLI-usable model as the upstream catalog describes it. */
@@ -1268,8 +1267,6 @@ interface WorkBuddyPromotion {
   /** Higher wins when several promotions cover one model. */
   priority: number;
 }
-//#endregion
-//#region src/catalog.d.ts
 /** One model entry the adapter exposes. */
 type WorkBuddyModelInfo = WorkBuddyUpstreamModel;
 /**
@@ -1297,7 +1294,7 @@ type WorkBuddyModelInfo = WorkBuddyUpstreamModel;
  * `fetchPromoBadges` in upstream.ts); until then the rows simply ship
  * without them.
  */
-declare const FALLBACK_WORKBUDDY_MODELS: readonly WorkBuddyModelInfo[];
+export declare const FALLBACK_WORKBUDDY_MODELS: readonly WorkBuddyModelInfo[];
 /**
  * Static CLI models for the international endpoint, captured 2026-09-11 from
  * the App-form `/v3/config` document (the 20 ids of its `cli` agent, in order).
@@ -1310,7 +1307,7 @@ declare const FALLBACK_WORKBUDDY_MODELS: readonly WorkBuddyModelInfo[];
  * `validUntil`), so hard-coding a "Free now" label would keep claiming a
  * discount the upstream may have already ended.
  */
-declare const FALLBACK_WORKBUDDY_AI_MODELS: readonly WorkBuddyModelInfo[];
+export declare const FALLBACK_WORKBUDDY_AI_MODELS: readonly WorkBuddyModelInfo[];
 /**
  * Mutable catalog shared by the shim's `/v1/models` and the adapter.
  *
@@ -1324,7 +1321,7 @@ declare const FALLBACK_WORKBUDDY_AI_MODELS: readonly WorkBuddyModelInfo[];
  * The flag defaults to visible so a directly-constructed catalog behaves as it
  * always has; the plugin runtime applies the credential gate.
  */
-declare class WorkBuddyCatalog {
+export declare class WorkBuddyCatalog {
   private models;
   private visible;
   private useMaximumContextWindow;
@@ -1378,8 +1375,6 @@ declare class WorkBuddyCatalog {
   /** Models to fall back to when the upstream fetch fails; ignores visibility. */
   fallback(): readonly WorkBuddyModelInfo[];
 }
-//#endregion
-//#region src/probe-store.d.ts
 /**
  * Whether the model's effort parameter is actually validated.
  *
@@ -1423,7 +1418,7 @@ interface WorkBuddyProbeRecord {
  * never the provider — so a single shared file would let one variant's
  * observation answer for the other. The paths differ; the format does not.
  */
-declare function workbuddyProbePath(filename?: string): string;
+export declare function workbuddyProbePath(filename?: string): string;
 /**
  * Fingerprint the catalog fields a probe depends on.
  *
@@ -1432,7 +1427,7 @@ declare function workbuddyProbePath(filename?: string): string;
  * deliberately includes the whole reasoning object so any change to the
  * declared shape re-probes.
  */
-declare function fingerprintModel(info: WorkBuddyModelInfo): string;
+export declare function fingerprintModel(info: WorkBuddyModelInfo): string;
 /** Options for {@link WorkBuddyProbeStore}. */
 interface WorkBuddyProbeStoreOptions {
   /** Explicit state-file path, overriding the `$DSH_HOME` default. */
@@ -1449,7 +1444,7 @@ interface WorkBuddyProbeStoreOptions {
  * account that produced each observation, and never trusted across a
  * fingerprint change or past the TTL.
  */
-declare class WorkBuddyProbeStore {
+export declare class WorkBuddyProbeStore {
   private readonly path;
   private readonly ttlMs;
   private readonly pluginVersion;
@@ -1500,8 +1495,6 @@ declare class WorkBuddyProbeStore {
    */
   private persist;
 }
-//#endregion
-//#region src/shim.d.ts
 /**
  * Minimal logger surface the plugin context already provides.
  *
@@ -1557,9 +1550,7 @@ interface WorkBuddyShimOptions {
  * Start the loopback endpoint. Requests carry any bearer; the loopback bind
  * is the boundary, and the upstream credential comes from the store alone.
  */
-declare function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShim;
-//#endregion
-//#region src/adapter.d.ts
+export declare function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShim;
 /** Constructor dependencies. */
 interface WorkBuddyAdapterOptions {
   providerId?: string;
@@ -1611,9 +1602,7 @@ interface WorkBuddyAdapter {
  * path and every newly required field must be adopted here explicitly —
  * `modelErrors` since 0.1.5-alpha.2 (#12).
  */
-declare function createWorkBuddyAdapter(options: WorkBuddyAdapterOptions): WorkBuddyAdapter;
-//#endregion
-//#region src/probe-service.d.ts
+export declare function createWorkBuddyAdapter(options: WorkBuddyAdapterOptions): WorkBuddyAdapter;
 /** What the caller learns about a completed probe. */
 type WorkBuddyProbeStatus = {
   state: 'ok';
@@ -1659,7 +1648,7 @@ interface WorkBuddyProbeServiceOptions {
  * Serial probe runner. One instance is shared by the manual API and any
  * future automatic trigger, so the two can never overlap.
  */
-declare class WorkBuddyProbeService {
+export declare class WorkBuddyProbeService {
   private readonly options;
   private queue;
   private readonly pending;
@@ -1694,17 +1683,15 @@ declare class WorkBuddyProbeService {
    */
   probe(modelId: string, manualConsent?: boolean): Promise<WorkBuddyProbeStatus>;
 }
-//#endregion
-//#region src/status-paths.d.ts
 /** Read-only status endpoint consumed by this plugin's browser half. */
-declare const WORKBUDDY_STATUS_PATH = "/plugins/dsh-workbuddy-pro/status";
-declare const WORKBUDDY_CONTROL_PATH = "/plugins/dsh-workbuddy-pro/control";
+export declare const WORKBUDDY_STATUS_PATH = "/plugins/dsh-workbuddy-pro/status";
+export declare const WORKBUDDY_CONTROL_PATH = "/plugins/dsh-workbuddy-pro/control";
 /** Control endpoint for the international region. */
-declare const WORKBUDDY_AI_CONTROL_PATH = "/plugins/dsh-workbuddy-pro/ai/control";
+export declare const WORKBUDDY_AI_CONTROL_PATH = "/plugins/dsh-workbuddy-pro/ai/control";
 /** The control path for one region. */
-declare function controlPathFor(region: WorkBuddyRegion): string;
+export declare function controlPathFor(region: WorkBuddyRegion): string;
 /** Header carrying the in-process control key on a control request. */
-declare const WORKBUDDY_CONTROL_KEY_HEADER = "x-workbuddy-pro-key";
+export declare const WORKBUDDY_CONTROL_KEY_HEADER = "x-workbuddy-pro-key";
 /** One signed-in account, as the card displays it. */
 interface WorkBuddyWebAccount {
   uid: string;
@@ -1854,8 +1841,6 @@ interface WorkBuddyControlResult {
   strategy?: RoutingStrategy;
   pinnedUid?: string | null;
 }
-//#endregion
-//#region src/control-route.d.ts
 /** Constructor dependencies. */
 interface WorkBuddyControlRouteOptions {
   /**
@@ -1932,14 +1917,12 @@ interface WorkBuddyControlRouteOptions {
   path?: string;
 }
 /** Mint the per-process control key. */
-declare function createControlKey(): string;
+export declare function createControlKey(): string;
 /**
  * The control route's handler, extracted so tests can mount it on a bare server
  * with a known key.
  */
-declare function workBuddyControlHandler(deps: WorkBuddyControlRouteOptions, key: string): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
-//#endregion
-//#region src/web-status.d.ts
+export declare function workBuddyControlHandler(deps: WorkBuddyControlRouteOptions, key: string): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 /**
  * One region's live contributors.
  *
@@ -2005,11 +1988,9 @@ interface WorkBuddyStatusRouteOptions {
   now?: () => number;
 }
 /** Assemble the document. */
-declare function workBuddyWebStatus(options: WorkBuddyStatusRouteOptions): Promise<WorkBuddyWebStatus>;
+export declare function workBuddyWebStatus(options: WorkBuddyStatusRouteOptions): Promise<WorkBuddyWebStatus>;
 /** The status route's request handler, extracted so tests can mount it on a bare server. */
-declare function workBuddyStatusHandler(deps: WorkBuddyStatusRouteOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
-//#endregion
-//#region src/dshgo-panel.d.ts
+export declare function workBuddyStatusHandler(deps: WorkBuddyStatusRouteOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 interface WbPanelPrefs {
   panelLayout: WbPanelLayout;
   panelAccent: WbPanelAccent;
@@ -2036,17 +2017,15 @@ interface DshGoPanelDeps {
 declare function buildSnapshot(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale, showComposerButton?: boolean, explicitPrefs?: Partial<WbPanelPrefs>): Record<string, unknown>;
 declare function buildView(pool: PoolStateDocument | undefined, now?: number, locale?: HostLocale, explicitPrefs?: Partial<WbPanelPrefs>): Record<string, unknown>;
 /** Register the native DSH-Go console panel when the host exposes `dshGo`. */
-declare function registerDshGoPanel(ctx: Context, deps: DshGoPanelDeps): void;
-//#endregion
-//#region src/index.d.ts
+export declare function registerDshGoPanel(ctx: Context, deps: DshGoPanelDeps): void;
 /** Stable Cordis plugin name. */
-declare const name = "llm-workbuddy-pro";
+export declare const name = "llm-workbuddy-pro";
 /** The model registry required before the provider can register. */
-declare const inject: string[];
+export declare const inject: string[];
 /** Provider id for the China (domestic) region. */
-declare const WORKBUDDY_PROVIDER = "workbuddy-pro";
+export declare const WORKBUDDY_PROVIDER = "workbuddy-pro";
 /** Provider id for the international region. */
-declare const WORKBUDDY_AI_PROVIDER = "workbuddy-pro-ai";
+export declare const WORKBUDDY_AI_PROVIDER = "workbuddy-pro-ai";
 /**
  * Provider id for one region.
  *
@@ -2054,9 +2033,9 @@ declare const WORKBUDDY_AI_PROVIDER = "workbuddy-pro-ai";
  * provider id would make the descriptor for a model depend on which region
  * happened to register last.
  */
-declare function providerIdFor(region: WorkBuddyRegion): string;
+export declare function providerIdFor(region: WorkBuddyRegion): string;
 /** Stream idle timeout, matching the ported client's expectations. */
-declare const WORKBUDDY_STREAM_IDLE_TIMEOUT_MS = 300000;
+export declare const WORKBUDDY_STREAM_IDLE_TIMEOUT_MS = 300000;
 /**
  * Whether *automatic* reasoning-effort probing is authorized.
  *
@@ -2070,9 +2049,9 @@ declare const WORKBUDDY_STREAM_IDLE_TIMEOUT_MS = 300000;
  *
  * Do not wire a settings toggle to this without revisiting that rule.
  */
-declare const AUTOMATIC_PROBING_AUTHORIZED = false;
+export declare const AUTOMATIC_PROBING_AUTHORIZED = false;
 /** Configuration schema. */
-interface Config {
+export interface Config {
   /** Desktop-app version to claim in the User-Agent; empty uses the built-in default. */
   appVersion?: string;
   /** CLI version to claim; empty omits the `CLI/…` User-Agent token. */
@@ -2084,7 +2063,7 @@ interface Config {
   /** Show the `WB Pro` quick-launch button above the chat composer in DSH-Go. */
   showComposerButton?: boolean;
 }
-declare const Config: z<Config>;
+export declare const Config: z<Config>;
 /**
  * The stable identity key for a credential, or `undefined` when it has no uid.
  *
@@ -2093,13 +2072,12 @@ declare const Config: z<Config>;
  * between them. A uid-less credential yields `undefined` rather than a
  * `":enterpriseId"` key that every uid-less account would silently share.
  */
-declare function accountIdentityOf(credential: Pick<WorkBuddyCredential, 'uid' | 'enterpriseId'> | undefined): string | undefined;
+export declare function accountIdentityOf(credential: Pick<WorkBuddyCredential, 'uid' | 'enterpriseId'> | undefined): string | undefined;
 /**
  * Plugin entry point.
  *
  * Wires one provider, its loopback shim, and the credential-driven catalog
  * lifecycle. Nothing here reads the WorkBuddy desktop app.
  */
-declare function apply(ctx: Context, config: Config): void;
-//#endregion
-export { ALL_REGIONS, ALL_ROUTING_STRATEGIES, AUTOMATIC_PROBING_AUTHORIZED, type AccountCreditSnapshot, type AccountHealth, COOLDOWN_STATE_FILENAME, CREDIT_FLAG_MEASURED, CREDIT_FLAG_UNLIMITED, Config, type CooldownScope, type CreditPackInfo, FALLBACK_WORKBUDDY_AI_MODELS, FALLBACK_WORKBUDDY_MODELS, HEALTH_CODE, type HostLocale, LoginClient, LoginExpiredError, LoginPendingError, type NativeQuotaInput, type NativeScoreInput, type NativeScoreOutput, NotSignedInError, PLUGIN_VERSION, PROBE_EFFORT_CANDIDATES, type PoolAccountSnapshot, type PoolConfig, type PoolStateDocument, type RoutingStrategy, type ScopedCooldownEntry, type SseTelemetrySummary, WORKBUDDY_AI_CONTROL_PATH, WORKBUDDY_AI_PROVIDER, WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_PROVIDER, WORKBUDDY_STATUS_PATH, WORKBUDDY_STREAM_IDLE_TIMEOUT_MS, WorkBuddyCatalog, type WorkBuddyControlResult, type WorkBuddyCredential, type WorkBuddyModelInfo, WorkBuddyProbeService, type WorkBuddyProbeStatus, WorkBuddyProbeStore, type WorkBuddyRegion, type WorkBuddyWebAccount, type WorkBuddyWebModel, type WorkBuddyWebProbeModel, type WorkBuddyWebRegion, type WorkBuddyWebStatus, accountIdentityOf, aggregatePoolQuotaFast, aggregatePoolQuotaJs, apply, awaitPoolStateWrites, awaitScopedCooldownWrites, buildCreditSnapshot, buildSnapshot as buildDshGoSnapshot, buildView as buildDshGoView, chooseRotating, clearScopedCooldowns, computeAccountHealth, controlPathFor, createControlKey, createCredentialStore, createSseDoneTracker, createWorkBuddyAdapter, createWorkBuddyShim, credentialFromLogin, deriveId, deviceHeaders, displayNameOf, earliestReadyAtForRequest, effectiveCreditValue, fingerprintModel, inject, isBlockedForRequest, isNativeAccelActive, isRoutingStrategy, listCredentials, maskPhoneNumbers, msg, name, parseRegionInput, parseSseTelemetry, parseSseTelemetryJs, probeModel, providerIdFor, readCooldowns, readPoolConfig, readPoolState, readScopedCooldowns, regionEndpoints, regionOfDomain, registerDshGoPanel, requestId, resetNativeAccelCache, resolveHostLocale, scopeForKind, scoreCandidatesFast, scoreCandidatesJs, selectFromPool, summarizePool, updatePoolConfig, workBuddyControlHandler, workBuddyStatusHandler, workBuddyWebStatus, workbuddyProbePath, writeCooldown, writePoolState, writeScopedCooldown };
+export declare function apply(ctx: Context, config: Config): void;
+export { type AccountCreditSnapshot, type AccountHealth, type CooldownScope, type CreditPackInfo, type HostLocale, type NativeQuotaInput, type NativeScoreInput, type NativeScoreOutput, type PoolAccountSnapshot, type PoolConfig, type PoolStateDocument, type RoutingStrategy, type ScopedCooldownEntry, type SseTelemetrySummary, type WorkBuddyControlResult, type WorkBuddyCredential, type WorkBuddyModelInfo, type WorkBuddyProbeStatus, type WorkBuddyRegion, type WorkBuddyWebAccount, type WorkBuddyWebModel, type WorkBuddyWebProbeModel, type WorkBuddyWebRegion, type WorkBuddyWebStatus, buildSnapshot as buildDshGoSnapshot, buildView as buildDshGoView };
