@@ -134,7 +134,7 @@
     "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.3",
     "@deepseek-ai/dsh-settings": "0.3.0-rc.3",
     "@deepseek-ai/schemastery": "3.19.0",
-    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-ai": "1.11.0",
     "@types/node": "^26.6.12",
     "@types/react": "~18.3.31",
     "react": "18.3.1",
