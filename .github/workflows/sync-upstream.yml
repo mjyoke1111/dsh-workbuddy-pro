@@ -54,16 +54,30 @@ jobs:
             --title "v${{ steps.sync.outputs.version }} (Upstream Sync: ${{ steps.sync.outputs.upstream_ref }})" \
             --notes-file .sync-release-notes.md
 
+      - name: Ensure upstream-sync label exists
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create upstream-sync \
+            --color D93F0B \
+            --description "Automated upstream sync requires attention" \
+          || gh label list --limit 100 --json name --jq '.[].name' | grep -qx 'upstream-sync' \
+          || echo "::warning::Could not create the upstream-sync label; the report issue will be filed without it."
+
       - name: Report sync conflict or test failure as GitHub Issue
         if: steps.sync.outputs.status == 'conflict' || steps.sync.outputs.status == 'failed'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -uo pipefail
           TITLE="Upstream sync blocked (${{ steps.sync.outputs.upstream_ref }})"
-          EXISTING=$(gh issue list --label upstream-sync --state open --json number --jq '.[0].number // empty')
+          EXISTING=$(gh issue list --state open --limit 100 --json number,title \
+            --jq '[.[] | select(.title | startswith("Upstream sync blocked"))][0].number // empty' || true)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body-file .sync-issue-body.md
-          else
-            gh label create upstream-sync --color D93F0B --description "Automated upstream sync requires attention" 2>/dev/null || true
-            gh issue create --title "$TITLE" --label upstream-sync --body-file .sync-issue-body.md
+            exit $?
           fi
+          URL=$(gh issue create --title "$TITLE" --body-file .sync-issue-body.md) || exit $?
+          gh issue edit "$URL" --add-label upstream-sync \
+            || echo "::warning::Filed $URL without the upstream-sync label (label missing or not permitted)."
