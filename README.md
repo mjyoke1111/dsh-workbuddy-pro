@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/"><img src="docs/assets/btn-homepage.svg" alt="Live Homepage"></a>
   <a href="#installation"><img src="docs/assets/btn-install.svg" alt="Quick Install"></a>
-  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases"><img src="https://img.shields.io/github/downloads/mjyoke1111/dsh-workbuddy-pro/total?style=for-the-badge&color=22C55E&label=Total%20Downloads" alt="Total Downloads"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases"><img src="docs/badge-total-downloads.svg" alt="Total Downloads"></a>
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="docs/assets/btn-releases.svg" alt="Releases"></a>
   <a href="CHANGELOG.md"><img src="docs/assets/btn-changelog.svg" alt="Changelog"></a>
 </p>
@@ -21,11 +21,11 @@
 <p align="center">
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml"><img src="https://github.com/mjyoke1111/dsh-workbuddy-pro/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
-  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="https://img.shields.io/github/v/release/mjyoke1111/dsh-workbuddy-pro?style=flat-square&color=10b981" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-151b26?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/stargazers"><img src="https://img.shields.io/github/stars/mjyoke1111/dsh-workbuddy-pro?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars"></a>
-  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/network/members"><img src="https://img.shields.io/github/forks/mjyoke1111/dsh-workbuddy-pro?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
-  <a href="https://buymeacoffee.com/mjyoke1111"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="docs/badge-release.svg" alt="Release"></a>
+  <a href="LICENSE"><img src="docs/badge-license.svg" alt="MIT License"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/stargazers"><img src="docs/badge-stars.svg" alt="GitHub Stars"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/network/members"><img src="docs/badge-forks.svg" alt="GitHub Forks"></a>
+  <a href="https://buymeacoffee.com/mjyoke1111"><img src="docs/badge-buy-me-a-coffee.svg" alt="Buy Me a Coffee"></a>
 </p>
 
 # DSH WorkBuddy Pro
