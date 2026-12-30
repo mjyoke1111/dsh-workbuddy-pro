@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://mjyoke1111.github.io/dsh-workbuddy-pro/"><img src="docs/assets/btn-homepage.svg" alt="Live Homepage"></a>
   <a href="#installation"><img src="docs/assets/btn-install.svg" alt="Quick Install"></a>
-  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases"><img src="docs/badge-total-downloads.svg" alt="Total Downloads"></a>
+  <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases"><img src="https://badge-service.mjyoke1111.workers.dev/mjyoke1111/dsh-workbuddy-pro.svg" alt="Total Downloads"></a>
   <a href="https://github.com/mjyoke1111/dsh-workbuddy-pro/releases/latest"><img src="docs/assets/btn-releases.svg" alt="Releases"></a>
   <a href="CHANGELOG.md"><img src="docs/assets/btn-changelog.svg" alt="Changelog"></a>
 </p>
