@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="109" height="20" viewBox="0 0 109 20" role="img" aria-label="release: v0.2.6">
-  <title>release: v0.2.6</title>
-  <rect width="109" height="20" rx="4" fill="#10b981"/>
-  <rect width="58" height="20" rx="4" fill="#0B192E"/><path d="M58 0h6v20h-6z" fill="#10b981"/>
-  <g text-anchor="middle" dominant-baseline="central" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="700" letter-spacing="0">
-    <text x="29.0" y="10" fill="#FFFFFF">release</text>
-    <text x="83.5" y="10" fill="#FFFFFF">v0.2.6</text>
-  </g>
-</svg>
