@@ -48,6 +48,7 @@ jobs:
         if: steps.sync.outputs.status == 'synced'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           git push origin main --follow-tags
           gh release create "v${{ steps.sync.outputs.version }}" \
@@ -58,6 +59,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh label create upstream-sync \
             --color D93F0B \
@@ -69,6 +71,7 @@ jobs:
         if: steps.sync.outputs.status == 'conflict' || steps.sync.outputs.status == 'failed'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
           TITLE="Upstream sync blocked (${{ steps.sync.outputs.upstream_ref }})"
